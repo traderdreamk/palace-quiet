@@ -55,7 +55,7 @@ export function createDefaultSettings(): PalaceSettings {
     timeOfDay: 'night',
     syncRealTime: false,
     snow: 'light',
-    quality: 'ultra',
+    quality: 'high',
     showWhispers: true,
     sandboxMode: false,
     audio: {

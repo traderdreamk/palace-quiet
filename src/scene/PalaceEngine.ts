@@ -107,6 +107,7 @@ export class PalaceEngine {
   private readonly pointerNdc = new THREE.Vector2();
   private pointerDownPos = { x: 0, y: 0 };
   private isPointerDown = false;
+  private lastHoverCheckMs = 0;
 
   // 迴圈控制
   private rafId: number | null = null;
@@ -116,6 +117,7 @@ export class PalaceEngine {
   private fpsTimer = 0;
   private disposed = false;
   private readonly tempVec = new THREE.Vector3();
+  private readonly tempDelta = new THREE.Vector3();
   private readonly followTargetSmooth = new THREE.Vector3();
 
   constructor(container: HTMLElement, initialState: PalaceSaveState, callbacks: EngineCallbacks) {
@@ -255,8 +257,8 @@ export class PalaceEngine {
     // 雙層 GPU 飄雪
     this.snowNearMat = createSnowMaterial(this.tex.snowFlakeMap);
     this.snowFarMat = createSnowMaterial(this.tex.snowFlakeMap);
-    this.snowNearPts = this.createSnowPoints(1400, this.snowNearMat, 1.35, 2.5);
-    this.snowFarPts = this.createSnowPoints(2400, this.snowFarMat, 0.65, 1.25);
+    this.snowNearPts = this.createSnowPoints(1100, this.snowNearMat, 1.35, 2.4);
+    this.snowFarPts = this.createSnowPoints(1600, this.snowFarMat, 0.65, 1.2);
     this.scene.add(this.snowNearPts, this.snowFarPts);
 
     this.applyQuality(this.quality);
@@ -366,7 +368,7 @@ export class PalaceEngine {
 
   private initMistSlots(): void {
     const coords = getAllGridCoords();
-    const planeGeo = new THREE.PlaneGeometry(TILE_SIZE * 1.06, TILE_SIZE * 1.06, 10, 10);
+    const planeGeo = new THREE.PlaneGeometry(TILE_SIZE * 1.06, TILE_SIZE * 1.06, 4, 4);
     const hitGeo = new THREE.PlaneGeometry(TILE_SIZE * 0.96, TILE_SIZE * 0.96);
 
     for (const { gx, gz, key } of coords) {
@@ -477,38 +479,76 @@ export class PalaceEngine {
     this.controls.update();
   }
 
-  public applyQuality(preset: QualityPreset): void {
+  private computeSafeDpr(w: number, h: number, preset: QualityPreset): number {
     const rawDpr = window.devicePixelRatio || 1;
-    let dpr = 1;
+    // 依像素總量上限避免在 4K 高縮放螢幕上意外超採樣成 6K/8K
+    const maxPixels =
+      preset === 'ultra'
+        ? 3840 * 2160
+        : preset === 'high'
+          ? 2560 * 1440
+          : 1920 * 1080;
+    const budgetDpr = Math.sqrt(maxPixels / Math.max(1, w * h));
+    const cap = preset === 'ultra' ? 2.0 : preset === 'high' ? 1.5 : 1.0;
+    return Math.max(0.75, Math.min(rawDpr, cap, budgetDpr));
+  }
+
+  private resizeBloomHalfRes(w: number, h: number): void {
+    // Bloom 本質是柔焦光暈，半解析度畫面更滑順且省下約 75% GPU 填充率
+    const bw = Math.max(256, Math.floor(w * 0.45));
+    const bh = Math.max(256, Math.floor(h * 0.45));
+    this.bloomPass.setSize(bw, bh);
+  }
+
+  private updateShadowFrustum(tiles: Record<string, TileRecord>): void {
+    let maxExtent = 0;
+    for (const rec of Object.values(tiles)) {
+      maxExtent = Math.max(maxExtent, Math.abs(rec.gx), Math.abs(rec.gz));
+    }
+    const range = maxExtent * TILE_SIZE + 9.5;
+    const cam = this.keyLight.shadow.camera;
+    if (Math.abs(cam.right - range) > 0.1) {
+      cam.left = -range;
+      cam.right = range;
+      cam.top = range;
+      cam.bottom = -range;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  public applyQuality(preset: QualityPreset): void {
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    const dpr = this.computeSafeDpr(w, h, preset);
     let shadowSize = 1024;
 
     if (preset === 'ultra') {
-      dpr = Math.min(2.0, rawDpr);
-      shadowSize = 4096;
-      this.useBloom = true;
-      this.snowNearPts.visible = true;
-      this.snowFarPts.visible = true;
-    } else if (preset === 'high') {
-      dpr = Math.min(1.5, rawDpr);
       shadowSize = 2048;
       this.useBloom = true;
       this.snowNearPts.visible = true;
       this.snowFarPts.visible = true;
+      this.snowNearPts.geometry.setDrawRange(0, 1100);
+      this.snowFarPts.geometry.setDrawRange(0, 1600);
+    } else if (preset === 'high') {
+      shadowSize = 1536;
+      this.useBloom = true;
+      this.snowNearPts.visible = true;
+      this.snowFarPts.visible = true;
+      this.snowNearPts.geometry.setDrawRange(0, 750);
+      this.snowFarPts.geometry.setDrawRange(0, 1000);
     } else {
-      dpr = 1.0;
       shadowSize = 1024;
       this.useBloom = false;
       this.snowNearPts.visible = true;
       this.snowFarPts.visible = false;
+      this.snowNearPts.geometry.setDrawRange(0, 500);
     }
 
     this.renderer.setPixelRatio(dpr);
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
     this.renderer.setSize(w, h);
-    this.composer.setSize(w, h);
     this.composer.setPixelRatio(dpr);
-    this.bloomPass.resolution.set(w, h);
+    this.composer.setSize(w, h);
+    this.resizeBloomHalfRes(w, h);
 
     this.snowNearMat.uniforms.uPixelRatio.value = dpr;
     this.snowFarMat.uniforms.uPixelRatio.value = dpr;
@@ -520,6 +560,7 @@ export class PalaceEngine {
         this.keyLight.shadow.map = null;
       }
     }
+    this.updateShadowFrustum(this.currentState.tiles);
   }
 
   private applySnowUniforms(snow: SnowIntensity): void {
@@ -597,6 +638,7 @@ export class PalaceEngine {
       list.push(...inst.waypoints);
     }
     this.allWaypoints = list;
+    this.updateShadowFrustum(tiles);
   }
 
   private updateTileLightsVisual(inst: BuiltTileInstance, isOn: boolean): void {
@@ -691,11 +733,16 @@ export class PalaceEngine {
     if (this.disposed) return;
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
+    const dpr = this.computeSafeDpr(w, h, this.quality);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(dpr);
     this.composer.setSize(w, h);
-    this.bloomPass.resolution.set(w, h);
+    this.resizeBloomHalfRes(w, h);
+    this.snowNearMat.uniforms.uPixelRatio.value = dpr;
+    this.snowFarMat.uniforms.uPixelRatio.value = dpr;
   };
 
   private updatePointerNdc(e: PointerEvent): void {
@@ -711,6 +758,10 @@ export class PalaceEngine {
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
+    if (this.isPointerDown) return;
+    const now = performance.now();
+    if (now - this.lastHoverCheckMs < 50) return;
+    this.lastHoverCheckMs = now;
     this.updatePointerNdc(e);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
 
@@ -1020,10 +1071,11 @@ export class PalaceEngine {
 
     // 5. 跟隨視角平滑推進
     if (this.cameraMode === 'follow') {
-      const desired = this.tempVec.copy(this.maid.group.position).add(new THREE.Vector3(0, 0.95, 0));
-      const delta = desired.clone().sub(this.controls.target).multiplyScalar(Math.min(1, dt * 3.2));
-      this.controls.target.add(delta);
-      this.camera.position.add(delta);
+      this.tempVec.copy(this.maid.group.position);
+      this.tempVec.y += 0.95;
+      this.tempDelta.copy(this.tempVec).sub(this.controls.target).multiplyScalar(Math.min(1, dt * 3.2));
+      this.controls.target.add(this.tempDelta);
+      this.camera.position.add(this.tempDelta);
     }
 
     this.controls.update();

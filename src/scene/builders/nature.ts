@@ -90,18 +90,18 @@ export function createPlumTree(
     bMesh.castShadow = true;
     pivot.add(bMesh);
 
-    // 細小梅花簇
-    const flowerClusters = 8 + Math.floor(rnd() * 6);
+    // 細緻小梅花簇（低面數柔和花球）
+    const flowerClusters = 12 + Math.floor(rnd() * 6);
     for (let f = 0; f < flowerClusters; f++) {
-      const pt = bCurve.getPoint(0.32 + rnd() * 0.68);
+      const pt = bCurve.getPoint(0.28 + rnd() * 0.72);
       const offset = new THREE.Vector3(
-        (rnd() - 0.5) * 0.52,
-        (rnd() - 0.4) * 0.32,
-        (rnd() - 0.5) * 0.52
+        (rnd() - 0.5) * 0.48,
+        (rnd() - 0.35) * 0.28,
+        (rnd() - 0.5) * 0.48
       );
-      const rad = 0.075 + rnd() * 0.095;
+      const rad = 0.042 + rnd() * 0.056;
       const mat = blossomMats[Math.floor(rnd() * blossomMats.length)];
-      const bud = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 0), mat);
+      const bud = new THREE.Mesh(new THREE.SphereGeometry(rad, 5, 4), mat);
       bud.position.copy(pt).add(offset);
       pivot.add(bud);
     }

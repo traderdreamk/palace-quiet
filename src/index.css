@@ -50,16 +50,16 @@ body,
 /* 通用墨琉璃玻璃卡 */
 .glass-panel {
   background: var(--ink-glass);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border: 1px solid var(--gold-line);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 240, 200, 0.06);
 }
 
 .glass-panel-strong {
   background: var(--ink-glass-strong);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--gold-line-strong);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 240, 200, 0.08);
 }
@@ -606,7 +606,7 @@ body,
 /* 底部微提示（未開面板時） */
 .bottom-hint {
   position: absolute;
-  bottom: 18px;
+  bottom: 30px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 15;

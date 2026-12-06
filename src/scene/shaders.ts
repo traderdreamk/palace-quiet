@@ -275,22 +275,23 @@ export function createMistTileMaterial(): THREE.ShaderMaterial {
         float boxDist = max(abs(c.x), abs(c.y));
         float softEdge = 1.0 - smoothstep(0.68, 1.0, boxDist);
 
-        vec2 p = vUv * 3.4 + vec2(uTime * 0.045 + uSeed, -uTime * 0.03 + uSeed * 0.5);
-        float n = noise(p) * 0.6 + noise(p * 2.1 - uTime * 0.03) * 0.4;
+        vec2 p = vUv * 2.8 + vec2(uTime * 0.038 + uSeed, -uTime * 0.025 + uSeed * 0.5);
+        float n = noise(p);
 
-        // 可拓荒邊界的柔和金邊印記
-        float border = smoothstep(0.84, 0.90, boxDist) * (1.0 - smoothstep(0.92, 0.97, boxDist));
-        float pulse = 0.65 + 0.35 * sin(uTime * 2.0 + uSeed);
-        float borderGlow = border * uReachable * (0.28 * pulse + uHover * 0.55 + uSelected * 0.72);
+        // 可拓荒邊界的纖細古金絲線（平時低調含蓄，滑鼠懸停時溫柔亮起）
+        float border = smoothstep(0.935, 0.955, boxDist) * (1.0 - smoothstep(0.962, 0.982, boxDist));
+        float cornerMask = smoothstep(0.55, 0.88, min(abs(c.x), abs(c.y))) * 0.6 + 0.4;
+        float pulse = 0.72 + 0.28 * sin(uTime * 1.6 + uSeed);
+        float borderGlow = border * cornerMask * uReachable * (0.18 * pulse + uHover * 0.62 + uSelected * 0.8);
 
-        // 中心淡淡拓荒印點
-        float centerDot = (1.0 - smoothstep(0.0, 0.24, length(c))) * uReachable * (0.12 * pulse + uHover * 0.28 + uSelected * 0.36);
+        // 中心極淡的雲印光點（懸停時較明顯）
+        float centerDot = (1.0 - smoothstep(0.0, 0.16, length(c))) * uReachable * (0.06 * pulse + uHover * 0.3 + uSelected * 0.4);
 
-        vec3 col = mix(uMistColor * 0.85, uMistColor * 1.38 + vec3(0.08), n);
-        col = mix(col, uHighlightColor, clamp(borderGlow * 1.15 + centerDot * 0.9, 0.0, 1.0));
+        vec3 col = mix(uMistColor * 0.82, uMistColor * 1.28 + vec3(0.05), n);
+        col = mix(col, uHighlightColor, clamp(borderGlow * 1.1 + centerDot * 0.9, 0.0, 1.0));
 
-        float baseAlpha = softEdge * (0.36 + n * 0.32) * mix(0.62, 0.78, uReachable);
-        float alpha = clamp(baseAlpha + borderGlow * 0.72 + centerDot * 0.45, 0.0, 0.92);
+        float baseAlpha = softEdge * (0.28 + n * 0.26) * mix(0.55, 0.68, uReachable);
+        float alpha = clamp(baseAlpha + borderGlow * 0.78 + centerDot * 0.42, 0.0, 0.86);
         if (alpha < 0.01) discard;
         gl_FragColor = vec4(col, alpha);
       }

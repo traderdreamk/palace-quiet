@@ -82,7 +82,7 @@ export function SettingsModal({
         <div className="drawer-section">
           <div className="drawer-label">
             <span>體驗模式</span>
-            <span className="drawer-sub">v0.1.0 創始雪夜版</span>
+            <span className="drawer-sub">v0.1.1 雪夜流暢版</span>
           </div>
           <label className="toggle-row">
             <span>隨喜沙盒（免消耗燭火，自由試看全部建築）</span>

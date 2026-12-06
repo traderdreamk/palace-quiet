@@ -26,7 +26,7 @@ export interface MaterialLibrary {
   eavePainting: THREE.MeshStandardMaterial;
   bronze: THREE.MeshStandardMaterial;
   gold: THREE.MeshStandardMaterial;
-  icicle: THREE.MeshPhysicalMaterial;
+  icicle: THREE.MeshStandardMaterial;
   baseEarth: THREE.MeshStandardMaterial;
   dispose: () => void;
 }
@@ -152,13 +152,14 @@ export function createMaterialLibrary(tex: TextureLibrary): MaterialLibrary {
       })
     ),
     icicle: t(
-      new THREE.MeshPhysicalMaterial({
-        color: '#d8f0ff',
-        roughness: 0.1,
-        metalness: 0.0,
-        transmission: 0.45,
+      new THREE.MeshStandardMaterial({
+        color: '#dff3ff',
+        emissive: new THREE.Color('#7cb4db'),
+        emissiveIntensity: 0.22,
+        roughness: 0.14,
+        metalness: 0.15,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.76,
       })
     ),
     baseEarth: t(
@@ -1100,9 +1101,9 @@ export function createImperialHall(
       metalness: 0.25,
     });
     windowMats.push(plaqueMat);
-    const plaque = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.52, 0.08), plaqueMat);
-    plaque.position.set(0, beamY - 0.06, colZ + 0.18);
-    plaque.rotation.x = 0.14; // 微微前傾，符合真實古建懸匾角度
+    const plaque = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.52, 0.08), plaqueMat);
+    plaque.position.set(0, beamY - 0.24, colZ + 0.24);
+    plaque.rotation.x = 0.22; // 微微前傾且避開飛簷遮擋，俯瞰時字跡清晰
     group.add(plaque);
   }
 
