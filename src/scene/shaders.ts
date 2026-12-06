@@ -1,0 +1,299 @@
+import * as THREE from 'three';
+
+/** 漸層天穹 + 遠空微星 + 淡墨浮雲 */
+export function createSkyMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uTopColor: { value: new THREE.Color('#091124') },
+      uMidColor: { value: new THREE.Color('#13233f') },
+      uHorizonColor: { value: new THREE.Color('#253957') },
+      uStarIntensity: { value: 0.9 },
+      uTime: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldDir;
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldDir = normalize(worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uTopColor;
+      uniform vec3 uMidColor;
+      uniform vec3 uHorizonColor;
+      uniform float uStarIntensity;
+      uniform float uTime;
+      varying vec3 vWorldDir;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash(i);
+        float b = hash(i + vec2(1.0, 0.0));
+        float c = hash(i + vec2(0.0, 1.0));
+        float d = hash(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      void main() {
+        vec3 d = normalize(vWorldDir);
+        float h = clamp(d.y, 0.0, 1.0);
+        vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.28, h));
+        col = mix(col, uTopColor, smoothstep(0.22, 0.85, h));
+
+        // 淡墨高空薄雲
+        if (d.y > 0.02) {
+          vec2 cloudUv = d.xz / (d.y + 0.35) * 1.4 + vec2(uTime * 0.008, uTime * 0.003);
+          float c1 = noise(cloudUv * 2.1);
+          float c2 = noise(cloudUv * 4.5 - vec2(uTime * 0.004, 0.0));
+          float cloud = smoothstep(0.48, 0.84, c1 * 0.65 + c2 * 0.35) * smoothstep(0.02, 0.22, d.y) * (1.0 - smoothstep(0.55, 0.92, d.y));
+          col = mix(col, uHorizonColor * 1.28 + vec3(0.05), cloud * 0.28);
+        }
+
+        // 夜空微星
+        if (uStarIntensity > 0.01 && d.y > 0.08) {
+          vec2 starGrid = floor(d.xz / (d.y + 0.15) * 85.0);
+          float rnd = hash(starGrid);
+          if (rnd > 0.992) {
+            float twinkle = 0.55 + 0.45 * sin(uTime * (1.8 + fract(rnd * 91.0) * 2.5) + rnd * 100.0);
+            float mask = smoothstep(0.08, 0.38, d.y);
+            col += vec3(0.95, 0.96, 1.0) * twinkle * mask * uStarIntensity * 0.95;
+          }
+        }
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
+/** 冰鑑金水池：半結薄冰的翡翠水池＋暖橘燈影粼粼波紋 */
+export function createWaterMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    uniforms: {
+      uTime: { value: 0 },
+      uDeepColor: { value: new THREE.Color('#0c2f3b') },
+      uShallowColor: { value: new THREE.Color('#1d5e69') },
+      uIceColor: { value: new THREE.Color('#c8dff0') },
+      uLanternGlow: { value: 1.0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec3 pos = position;
+        float w = sin(pos.x * 1.9 + uTime * 1.4) * cos(pos.y * 2.1 - uTime * 1.1) * 0.022;
+        pos.z += w;
+        vec4 wp = modelMatrix * vec4(pos, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uDeepColor;
+      uniform vec3 uShallowColor;
+      uniform vec3 uIceColor;
+      uniform float uLanternGlow;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      void main() {
+        vec2 centered = (vUv - 0.5) * 2.0;
+        float edgeDist = max(abs(centered.x), abs(centered.y));
+
+        // 雙層水波
+        float n1 = noise(vUv * 10.0 + vec2(uTime * 0.25, -uTime * 0.18));
+        float n2 = noise(vUv * 19.0 - vec2(uTime * 0.32, uTime * 0.24));
+        float ripple = (n1 * 0.6 + n2 * 0.4);
+
+        vec3 col = mix(uDeepColor, uShallowColor, smoothstep(0.25, 0.85, ripple));
+
+        // 池水高光細絲
+        float foam = smoothstep(0.74, 0.86, ripple);
+        col += vec3(0.45, 0.72, 0.78) * foam * 0.22;
+
+        // 岸邊與角落薄冰霜花
+        float iceNoise = noise(vUv * 6.5 + 3.1);
+        float iceMask = smoothstep(0.72, 0.96, edgeDist + iceNoise * 0.22);
+        col = mix(col, uIceColor, iceMask * 0.66);
+
+        // 暖橘燈籠倒影碎金
+        float distLamp1 = length(vUv - vec2(0.25, 0.28));
+        float distLamp2 = length(vUv - vec2(0.75, 0.72));
+        float distBridge = length(vUv - vec2(0.5, 0.5));
+        float shimmer = 0.65 + 0.35 * sin(vUv.y * 42.0 + uTime * 3.1 + n1 * 5.0);
+        float lampRef =
+          exp(-distLamp1 * 5.5) * shimmer +
+          exp(-distLamp2 * 5.5) * shimmer +
+          exp(-distBridge * 4.5) * 0.45 * shimmer;
+        col += vec3(1.15, 0.62, 0.2) * lampRef * uLanternGlow * (1.0 - iceMask * 0.6) * 0.75;
+
+        float alpha = mix(0.76, 0.92, iceMask);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+/** GPU 雙層動態飄雪粒子著色器 */
+export function createSnowMaterial(snowTex: THREE.Texture): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uBoxSize: { value: new THREE.Vector3(78, 34, 78) },
+      uFallSpeed: { value: 1.85 },
+      uWind: { value: new THREE.Vector2(0.9, 0.35) },
+      uOpacity: { value: 0.85 },
+      uColor: { value: new THREE.Color('#e8f2fc') },
+      uPixelRatio: { value: 1 },
+      uMap: { value: snowTex },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aScale;
+      attribute float aPhase;
+      attribute float aSpeed;
+      uniform float uTime;
+      uniform vec3 uBoxSize;
+      uniform float uFallSpeed;
+      uniform vec2 uWind;
+      uniform float uPixelRatio;
+      varying float vAlpha;
+
+      void main() {
+        vec3 p = position;
+        float t = uTime * uFallSpeed * aSpeed;
+        p.y = mod(p.y - t, uBoxSize.y);
+        p.x = mod(p.x + uTime * uWind.x * aSpeed + sin(uTime * 0.9 + aPhase) * 0.9 + uBoxSize.x * 0.5, uBoxSize.x) - uBoxSize.x * 0.5;
+        p.z = mod(p.z + uTime * uWind.y * aSpeed + cos(uTime * 0.75 + aPhase * 1.3) * 0.9 + uBoxSize.z * 0.5, uBoxSize.z) - uBoxSize.z * 0.5;
+
+        // 頂部與貼地柔化淡出
+        float fadeTop = smoothstep(uBoxSize.y, uBoxSize.y - 4.0, p.y);
+        float fadeBot = smoothstep(0.0, 1.4, p.y);
+        vAlpha = fadeTop * fadeBot * (0.55 + 0.45 * sin(uTime * 1.2 + aPhase));
+
+        vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = clamp((aScale * uPixelRatio * 230.0) / max(1.0, -mvPosition.z), 1.5, 22.0);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying float vAlpha;
+      void main() {
+        vec4 tex = texture2D(uMap, gl_PointCoord);
+        float a = tex.a * vAlpha * uOpacity;
+        if (a < 0.02) discard;
+        gl_FragColor = vec4(uColor, a);
+      }
+    `,
+  });
+}
+
+/** 未解鎖地塊的水墨雲霧面紗 */
+export function createMistTileMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uSeed: { value: 0 },
+      uMistColor: { value: new THREE.Color('#273a56') },
+      uHighlightColor: { value: new THREE.Color('#f0b65a') },
+      uReachable: { value: 0 },
+      uHover: { value: 0 },
+      uSelected: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uSeed;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 pos = position;
+        pos.z += sin(pos.x * 0.55 + uTime * 0.6 + uSeed) * 0.14 + cos(pos.y * 0.55 - uTime * 0.45 + uSeed) * 0.14;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uSeed;
+      uniform vec3 uMistColor;
+      uniform vec3 uHighlightColor;
+      uniform float uReachable;
+      uniform float uHover;
+      uniform float uSelected;
+      varying vec2 vUv;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+      }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      void main() {
+        vec2 c = (vUv - 0.5) * 2.0;
+        float boxDist = max(abs(c.x), abs(c.y));
+        float softEdge = 1.0 - smoothstep(0.68, 1.0, boxDist);
+
+        vec2 p = vUv * 3.4 + vec2(uTime * 0.045 + uSeed, -uTime * 0.03 + uSeed * 0.5);
+        float n = noise(p) * 0.6 + noise(p * 2.1 - uTime * 0.03) * 0.4;
+
+        // 可拓荒邊界的柔和金邊印記
+        float border = smoothstep(0.84, 0.90, boxDist) * (1.0 - smoothstep(0.92, 0.97, boxDist));
+        float pulse = 0.65 + 0.35 * sin(uTime * 2.0 + uSeed);
+        float borderGlow = border * uReachable * (0.28 * pulse + uHover * 0.55 + uSelected * 0.72);
+
+        // 中心淡淡拓荒印點
+        float centerDot = (1.0 - smoothstep(0.0, 0.24, length(c))) * uReachable * (0.12 * pulse + uHover * 0.28 + uSelected * 0.36);
+
+        vec3 col = mix(uMistColor * 0.85, uMistColor * 1.38 + vec3(0.08), n);
+        col = mix(col, uHighlightColor, clamp(borderGlow * 1.15 + centerDot * 0.9, 0.0, 1.0));
+
+        float baseAlpha = softEdge * (0.36 + n * 0.32) * mix(0.62, 0.78, uReachable);
+        float alpha = clamp(baseAlpha + borderGlow * 0.72 + centerDot * 0.45, 0.0, 0.92);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
