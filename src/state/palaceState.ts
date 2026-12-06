@@ -1,5 +1,8 @@
-import { GRID_RADIUS, MODULES } from '../data/modules';
+import { BASE_GRID_RADIUS, EXPANDED_GRID_RADIUS, MODULES } from '../data/modules';
 import type {
+  CompanionId,
+  JournalEntry,
+  LanternColor,
   ModuleId,
   NeighborMask,
   PalaceSaveState,
@@ -9,27 +12,37 @@ import type {
   TileRecord,
   TileRotation,
   TimeOfDay,
+  WishLanternRecord,
 } from '../types/palace';
 
 export const SAVE_STORAGE_KEY = 'rumeng_palace_save_v1';
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 export const STARTING_CANDLES = 24;
 export const DAILY_VISIT_BONUS = 12;
 export const MAX_OFFLINE_MINUTES = 480; // 離線最多累積 8 小時靜氣
-export const REMODEL_DISCOUNT = 0.5; // 改建既有地塊享半價燭火
+export const REMODEL_DISCOUNT = 0.5;
+export const EXPAND_GRID_COST = 80; // 5x5 -> 7x7 御旨擴疆費用（沙盒模式下免費）
+export const MAX_WISHES = 60;
+
+const VALID_COMPANIONS: CompanionId[] = ['gardener', 'musician', 'guard'];
+const VALID_LANTERN_COLORS: LanternColor[] = ['amber', 'crimson', 'jade'];
 
 export function tileKey(gx: number, gz: number): string {
   return `${gx},${gz}`;
 }
 
-export function isWithinBounds(gx: number, gz: number): boolean {
-  return Math.abs(gx) <= GRID_RADIUS && Math.abs(gz) <= GRID_RADIUS;
+export function getGridRadius(expandedGrid: boolean): number {
+  return expandedGrid ? EXPANDED_GRID_RADIUS : BASE_GRID_RADIUS;
 }
 
-export function getAllGridCoords(): Array<{ gx: number; gz: number; key: string }> {
+export function isWithinBounds(gx: number, gz: number, radius = BASE_GRID_RADIUS): boolean {
+  return Math.abs(gx) <= radius && Math.abs(gz) <= radius;
+}
+
+export function getAllGridCoords(radius = BASE_GRID_RADIUS): Array<{ gx: number; gz: number; key: string }> {
   const result: Array<{ gx: number; gz: number; key: string }> = [];
-  for (let gz = -GRID_RADIUS; gz <= GRID_RADIUS; gz++) {
-    for (let gx = -GRID_RADIUS; gx <= GRID_RADIUS; gx++) {
+  for (let gz = -radius; gz <= radius; gz++) {
+    for (let gx = -radius; gx <= radius; gx++) {
       result.push({ gx, gz, key: tileKey(gx, gz) });
     }
   }
@@ -105,6 +118,8 @@ export function createDefaultSettings(): PalaceSettings {
     quality: 'high',
     bloom: true,
     showWhispers: true,
+    showPerimeter: true,
+    catsEnabled: true,
     sandboxMode: false,
     audio: {
       enabled: true,
@@ -123,6 +138,9 @@ export function createInitialState(nowMs = Date.now()): PalaceSaveState {
   return {
     version: SAVE_VERSION,
     palaceName: '入夢',
+    maidName: '晚晴',
+    warmth: 1,
+    expandedGrid: false,
     candles: STARTING_CANDLES,
     totalCandlesEarned: STARTING_CANDLES,
     daysVisited: 1,
@@ -139,6 +157,10 @@ export function createInitialState(nowMs = Date.now()): PalaceSaveState {
         unlockedAt: nowMs,
       },
     },
+    activeCompanions: [], // 預設純獨處，由玩家主動邀請
+    journal: [],
+    wishes: [],
+    seenDialogueIds: [],
     settings: createDefaultSettings(),
   };
 }
@@ -147,14 +169,18 @@ export function getUnlockedCount(state: PalaceSaveState): number {
   return Object.keys(state.tiles).length;
 }
 
-export function getTotalGridCount(): number {
-  const side = GRID_RADIUS * 2 + 1;
+export function getTotalGridCount(expandedGrid = false): number {
+  const side = getGridRadius(expandedGrid) * 2 + 1;
   return side * side;
 }
 
-/** 四鄰正交相鄰即為可撥霧拓荒之地塊 */
-export function isPlotReachable(tiles: Record<string, TileRecord>, gx: number, gz: number): boolean {
-  if (!isWithinBounds(gx, gz)) return false;
+export function isPlotReachable(
+  tiles: Record<string, TileRecord>,
+  gx: number,
+  gz: number,
+  radius = BASE_GRID_RADIUS
+): boolean {
+  if (!isWithinBounds(gx, gz, radius)) return false;
   if (tiles[tileKey(gx, gz)]) return false;
   const neighbors = [
     [gx + 1, gz],
@@ -168,12 +194,13 @@ export function isPlotReachable(tiles: Record<string, TileRecord>, gx: number, g
 export function buildSelectedPlot(state: PalaceSaveState, gx: number, gz: number): SelectedPlot {
   const key = tileKey(gx, gz);
   const tile = state.tiles[key];
+  const radius = getGridRadius(state.expandedGrid);
   return {
     gx,
     gz,
     key,
     isUnlocked: Boolean(tile),
-    isReachable: isPlotReachable(state.tiles, gx, gz),
+    isReachable: isPlotReachable(state.tiles, gx, gz, radius),
     tile,
   };
 }
@@ -209,7 +236,8 @@ export function canBuildModule(
   gz: number,
   moduleId: ModuleId
 ): { ok: boolean; reason?: string; cost: number; isRemodel: boolean } {
-  if (!isWithinBounds(gx, gz)) {
+  const radius = getGridRadius(state.expandedGrid);
+  if (!isWithinBounds(gx, gz, radius)) {
     return { ok: false, reason: '超出目前皇城疆界', cost: 0, isRemodel: false };
   }
   if (gx === 0 && gz === 0) {
@@ -224,7 +252,7 @@ export function canBuildModule(
   const existing = state.tiles[key];
   const isRemodel = Boolean(existing);
 
-  if (!isRemodel && !isPlotReachable(state.tiles, gx, gz)) {
+  if (!isRemodel && !isPlotReachable(state.tiles, gx, gz, radius)) {
     return { ok: false, reason: '須先撥開相鄰地塊的雲霧', cost: def.cost, isRemodel: false };
   }
 
@@ -292,6 +320,29 @@ export function applyBuildModule(
   };
 }
 
+/** 擴疆：從 5×5（25 境）向外拓成 7×7（49 境），外紅牆與護城河同步外推 */
+export function expandPalaceGrid(
+  state: PalaceSaveState,
+  nowMs = Date.now()
+): { state: PalaceSaveState; expanded: boolean; reason?: string } {
+  if (state.expandedGrid) {
+    return { state, expanded: false, reason: '皇城已是 7×7（49 境）宏大疆域' };
+  }
+  const cost = state.settings.sandboxMode ? 0 : EXPAND_GRID_COST;
+  if (state.candles + 1e-6 < cost) {
+    return { state, expanded: false, reason: `尚缺 ${Math.ceil(cost - state.candles)} 燭火` };
+  }
+  return {
+    expanded: true,
+    state: {
+      ...state,
+      expandedGrid: true,
+      candles: Math.max(0, Math.round((state.candles - cost) * 100) / 100),
+      lastSavedAt: nowMs,
+    },
+  };
+}
+
 export function rotateTileRecord(
   state: PalaceSaveState,
   gx: number,
@@ -328,6 +379,97 @@ export function toggleTileLightsRecord(
       [key]: { ...existing, lightsOn: nextOn },
     },
   };
+}
+
+export function toggleCompanionRecord(state: PalaceSaveState, id: CompanionId): PalaceSaveState {
+  const exists = state.activeCompanions.includes(id);
+  const next = exists
+    ? state.activeCompanions.filter((c) => c !== id)
+    : [...state.activeCompanions, id];
+  return { ...state, activeCompanions: next };
+}
+
+export function addWishLantern(
+  state: PalaceSaveState,
+  text: string,
+  color: LanternColor,
+  nowMs = Date.now()
+): { state: PalaceSaveState; wish: WishLanternRecord | null } {
+  const clean = text.trim().slice(0, 64);
+  if (!clean) return { state, wish: null };
+  const wish: WishLanternRecord = {
+    id: `w_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+    text: clean,
+    color: VALID_LANTERN_COLORS.includes(color) ? color : 'amber',
+    createdAt: nowMs,
+    dateLabel: getLocalDateString(nowMs),
+  };
+  return {
+    wish,
+    state: {
+      ...state,
+      warmth: state.warmth + 1,
+      wishes: [wish, ...state.wishes].slice(0, MAX_WISHES),
+      lastSavedAt: nowMs,
+    },
+  };
+}
+
+export function deleteWishLantern(state: PalaceSaveState, wishId: string): PalaceSaveState {
+  return {
+    ...state,
+    wishes: state.wishes.filter((w) => w.id !== wishId),
+  };
+}
+
+export function recordJournalEvent(
+  state: PalaceSaveState,
+  eventId: string,
+  choiceIndex: number,
+  candleGain: number,
+  warmthGain: number,
+  nowMs = Date.now()
+): PalaceSaveState {
+  const existsIdx = state.journal.findIndex((j) => j.eventId === eventId);
+  const entry: JournalEntry = {
+    eventId,
+    choiceIndex,
+    unlockedAt: nowMs,
+    dateLabel: getLocalDateString(nowMs),
+  };
+  const nextJournal =
+    existsIdx >= 0
+      ? state.journal.map((j, i) => (i === existsIdx ? entry : j))
+      : [entry, ...state.journal];
+
+  return {
+    ...addCandles(state, candleGain),
+    warmth: state.warmth + Math.max(0, warmthGain),
+    journal: nextJournal,
+    lastSavedAt: nowMs,
+  };
+}
+
+export function recordDialogueComplete(
+  state: PalaceSaveState,
+  dialogueId: string,
+  candleGain: number,
+  warmthGain: number
+): PalaceSaveState {
+  const seen = state.seenDialogueIds.includes(dialogueId)
+    ? state.seenDialogueIds
+    : [...state.seenDialogueIds, dialogueId];
+  return {
+    ...addCandles(state, candleGain),
+    warmth: state.warmth + Math.max(0, warmthGain),
+    seenDialogueIds: seen,
+  };
+}
+
+export function renameMaidRecord(state: PalaceSaveState, name: string): PalaceSaveState {
+  const clean = name.trim().slice(0, 8);
+  if (!clean) return state;
+  return { ...state, maidName: clean };
 }
 
 export function applyOfflineProgress(
@@ -377,17 +519,23 @@ export function parseSaveJson(raw: string): PalaceSaveState | null {
     const parsed = JSON.parse(raw) as Partial<PalaceSaveState>;
     if (!parsed || typeof parsed !== 'object' || !parsed.tiles) return null;
     const base = createInitialState();
+
+    // 偵測是否包含超過 5x5 範圍的地塊，自動開啟 expandedGrid
+    let hasOuterTile = Boolean(parsed.expandedGrid);
     const validTiles: Record<string, TileRecord> = {};
 
-    for (const [k, t] of Object.entries(parsed.tiles)) {
+    for (const [, t] of Object.entries(parsed.tiles)) {
       if (
         t &&
         typeof t.gx === 'number' &&
         typeof t.gz === 'number' &&
-        isWithinBounds(t.gx, t.gz) &&
+        isWithinBounds(t.gx, t.gz, EXPANDED_GRID_RADIUS) &&
         typeof t.moduleId === 'string' &&
         t.moduleId in MODULES
       ) {
+        if (Math.abs(t.gx) > BASE_GRID_RADIUS || Math.abs(t.gz) > BASE_GRID_RADIUS) {
+          hasOuterTile = true;
+        }
         const rot = ([0, 1, 2, 3].includes(t.rotation) ? t.rotation : 0) as TileRotation;
         validTiles[tileKey(t.gx, t.gz)] = {
           key: tileKey(t.gx, t.gz),
@@ -398,8 +546,6 @@ export function parseSaveJson(raw: string): PalaceSaveState | null {
           lightsOn: typeof t.lightsOn === 'boolean' ? t.lightsOn : true,
           unlockedAt: typeof t.unlockedAt === 'number' ? t.unlockedAt : base.lastSavedAt,
         };
-      } else {
-        void k;
       }
     }
 
@@ -413,12 +559,53 @@ export function parseSaveJson(raw: string): PalaceSaveState | null {
       s.quality && ['ultra', 'high', 'soft'].includes(s.quality) ? s.quality : 'high';
     const defaultBloom = quality !== 'soft';
 
+    const activeCompanions = Array.isArray(parsed.activeCompanions)
+      ? parsed.activeCompanions.filter((c): c is CompanionId => VALID_COMPANIONS.includes(c))
+      : [];
+
+    const journal: JournalEntry[] = Array.isArray(parsed.journal)
+      ? parsed.journal
+          .filter(
+            (j): j is JournalEntry =>
+              Boolean(j && typeof j.eventId === 'string' && typeof j.choiceIndex === 'number')
+          )
+          .slice(0, 60)
+      : [];
+
+    const wishes: WishLanternRecord[] = Array.isArray(parsed.wishes)
+      ? parsed.wishes
+          .filter(
+            (w): w is WishLanternRecord =>
+              Boolean(w && typeof w.id === 'string' && typeof w.text === 'string')
+          )
+          .map((w) => ({
+            ...w,
+            text: w.text.slice(0, 64),
+            color: VALID_LANTERN_COLORS.includes(w.color) ? w.color : 'amber',
+            dateLabel: typeof w.dateLabel === 'string' ? w.dateLabel : base.lastVisitDate,
+          }))
+          .slice(0, MAX_WISHES)
+      : [];
+
+    const seenDialogueIds = Array.isArray(parsed.seenDialogueIds)
+      ? parsed.seenDialogueIds.filter((id): id is string => typeof id === 'string').slice(0, 100)
+      : [];
+
     return {
       version: SAVE_VERSION,
       palaceName:
         typeof parsed.palaceName === 'string' && parsed.palaceName.trim().length > 0
           ? parsed.palaceName.trim().slice(0, 12)
           : '入夢',
+      maidName:
+        typeof parsed.maidName === 'string' && parsed.maidName.trim().length > 0
+          ? parsed.maidName.trim().slice(0, 8)
+          : '晚晴',
+      warmth:
+        typeof parsed.warmth === 'number' && Number.isFinite(parsed.warmth) && parsed.warmth >= 0
+          ? Math.floor(parsed.warmth)
+          : 1,
+      expandedGrid: hasOuterTile,
       candles:
         typeof parsed.candles === 'number' && Number.isFinite(parsed.candles) && parsed.candles >= 0
           ? parsed.candles
@@ -438,6 +625,10 @@ export function parseSaveJson(raw: string): PalaceSaveState | null {
           ? parsed.lastSavedAt
           : base.lastSavedAt,
       tiles: validTiles,
+      activeCompanions,
+      journal,
+      wishes,
+      seenDialogueIds,
       settings: {
         timeOfDay:
           s.timeOfDay && ['night', 'dawn', 'day', 'dusk'].includes(s.timeOfDay)
@@ -448,6 +639,8 @@ export function parseSaveJson(raw: string): PalaceSaveState | null {
         quality,
         bloom: typeof s.bloom === 'boolean' ? s.bloom : defaultBloom,
         showWhispers: typeof s.showWhispers === 'boolean' ? s.showWhispers : true,
+        showPerimeter: typeof s.showPerimeter === 'boolean' ? s.showPerimeter : true,
+        catsEnabled: typeof s.catsEnabled === 'boolean' ? s.catsEnabled : true,
         sandboxMode: Boolean(s.sandboxMode),
         audio: {
           enabled: typeof a.enabled === 'boolean' ? a.enabled : true,

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addWishLantern,
   applyBuildModule,
+  deleteWishLantern,
+  expandPalaceGrid,
+  recordJournalEvent,
+  renameMaidRecord,
+  toggleCompanionRecord,
   applyOfflineProgress,
   canBuildModule,
   createInitialState,
@@ -132,5 +138,49 @@ describe('palaceState core rules', () => {
       })
     );
     expect(restoredHigh?.settings.bloom).toBe(true);
+  });
+
+  it('supports 5x5 -> 7x7 grid expansion and allows building on outer ring', () => {
+    const rich = { ...createInitialState(), candles: 300 };
+    expect(canBuildModule(rich, 3, 0, 'plum_garden').ok).toBe(false);
+    const expanded = expandPalaceGrid(rich);
+    expect(expanded.expanded).toBe(true);
+    expect(expanded.state.expandedGrid).toBe(true);
+    expect(expanded.state.candles).toBe(220);
+
+    let s = expanded.state;
+    s = applyBuildModule(s, 1, 0, 'courtyard_path').state;
+    s = applyBuildModule(s, 2, 0, 'courtyard_path').state;
+    const outer = applyBuildModule(s, 3, 0, 'grand_hall');
+    // Still gated by requiresUnlockedCount (9) unless sandbox
+    expect(outer.built).toBe(false);
+    const outerPath = applyBuildModule(s, 3, 0, 'archway_gate');
+    expect(outerPath.built).toBe(true);
+    expect(outerPath.state.tiles['3,0']?.moduleId).toBe('archway_gate');
+  });
+
+  it('adds and deletes wish lanterns, records journal events, toggles companions, and renames maid', () => {
+    let s = createInitialState();
+    expect(s.maidName).toBe('晚晴');
+    expect(s.activeCompanions).toEqual([]);
+
+    s = renameMaidRecord(s, '知雪');
+    expect(s.maidName).toBe('知雪');
+
+    const wRes = addWishLantern(s, '願今晚好眠', 'amber', 1_700_000_000_000);
+    expect(wRes.wish).not.toBeNull();
+    s = wRes.state;
+    expect(s.wishes.length).toBe(1);
+    s = deleteWishLantern(s, wRes.wish!.id);
+    expect(s.wishes.length).toBe(0);
+
+    s = recordJournalEvent(s, 'plum_sachet', 0, 6, 2);
+    expect(s.journal.length).toBe(1);
+    expect(s.journal[0].eventId).toBe('plum_sachet');
+
+    s = toggleCompanionRecord(s, 'musician');
+    expect(s.activeCompanions).toEqual(['musician']);
+    s = toggleCompanionRecord(s, 'musician');
+    expect(s.activeCompanions).toEqual([]);
   });
 });

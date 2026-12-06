@@ -6,19 +6,27 @@ export type QualityPreset = 'ultra' | 'high' | 'soft';
 
 export type CameraMode = 'overview' | 'follow';
 
+export type CompanionId = 'gardener' | 'musician' | 'guard';
+
+export type LanternColor = 'amber' | 'crimson' | 'jade';
+
 export type ModuleId =
   | 'main_courtyard'
   | 'blank_snow'
   | 'courtyard_path'
+  | 'archway_gate'
   | 'plum_garden'
-  | 'hex_pavilion'
-  | 'lotus_pond'
-  | 'pine_rockery'
-  | 'corridor'
-  | 'side_hall'
   | 'bamboo_grove'
+  | 'pine_rockery'
+  | 'snowman_yard'
+  | 'corridor'
+  | 'hex_pavilion'
+  | 'study_pavilion'
+  | 'lotus_pond'
   | 'lantern_plaza'
-  | 'bell_tower';
+  | 'side_hall'
+  | 'bell_tower'
+  | 'grand_hall';
 
 export type TileRotation = 0 | 1 | 2 | 3; // 0, 90, 180, 270 degrees
 
@@ -59,6 +67,21 @@ export interface ModuleDefinition {
   whisperOnBuild: string;
 }
 
+export interface WishLanternRecord {
+  id: string;
+  text: string;
+  color: LanternColor;
+  createdAt: number;
+  dateLabel: string;
+}
+
+export interface JournalEntry {
+  eventId: string;
+  choiceIndex: number;
+  unlockedAt: number;
+  dateLabel: string;
+}
+
 export interface AudioSettings {
   enabled: boolean;
   master: number; // 0..1
@@ -74,21 +97,30 @@ export interface PalaceSettings {
   syncRealTime: boolean;
   snow: SnowIntensity;
   quality: QualityPreset;
-  bloom: boolean; // 獨立後處理光暈開關（可兼顧原生 4K 與高幀率）
+  bloom: boolean;
   showWhispers: boolean;
-  sandboxMode: boolean; // 隨喜沙盒：免消耗燭火自由營造體驗
+  showPerimeter: boolean; // 是否顯示外紅牆、午門與護城河
+  catsEnabled: boolean; // 是否顯示宮貓陪伴
+  sandboxMode: boolean;
   audio: AudioSettings;
 }
 
 export interface PalaceSaveState {
   version: number;
   palaceName: string;
+  maidName: string;
+  warmth: number; // 與小宮女的淡淡暖意／默契（純正向累積）
+  expandedGrid: boolean; // false = 5x5 (25 境), true = 7x7 (49 境)
   candles: number;
   totalCandlesEarned: number;
   daysVisited: number;
   lastVisitDate: string; // YYYY-MM-DD
   lastSavedAt: number; // unix ms
   tiles: Record<string, TileRecord>;
+  activeCompanions: CompanionId[]; // 預設為空（純獨處），由玩家主動邀請或請回
+  journal: JournalEntry[]; // 已收錄的皇城微事件手札
+  wishes: WishLanternRecord[]; // 放飛過的孔明燈心願箋
+  seenDialogueIds: string[];
   settings: PalaceSettings;
 }
 
@@ -106,8 +138,12 @@ export type MaidActivity = 'stroll' | 'lantern' | 'plum' | 'pond' | 'eaves' | 'b
 export interface EngineCallbacks {
   onSelectPlot: (plot: SelectedPlot | null) => void;
   onMaidClick: (whisper: string) => void;
+  onMaidDoubleClick: () => void;
   onMaidWhisper: (whisper: string, activity: MaidActivity) => void;
   onMaidScreenPos: (x: number, y: number, visible: boolean) => void;
+  onCatPet: (catName: string, message: string) => void;
+  onCompanionClick: (name: string, line: string) => void;
+  onSnowmanClick: () => void;
   onToggleTileLight: (key: string, lightsOn: boolean) => void;
   onBellRing: () => void;
   onIncenseTouch: () => void;

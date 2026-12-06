@@ -149,6 +149,22 @@ export function AtmosphereDrawer({
           />
         </label>
         <label className="toggle-row">
+          <span>外紅牆、入夢門與護城河</span>
+          <input
+            type="checkbox"
+            checked={settings.showPerimeter}
+            onChange={(e) => onUpdateSettings({ showPerimeter: e.target.checked })}
+          />
+        </label>
+        <label className="toggle-row">
+          <span>御貓陪伴（橘圓／雪團）</span>
+          <input
+            type="checkbox"
+            checked={settings.catsEnabled}
+            onChange={(e) => onUpdateSettings({ catsEnabled: e.target.checked })}
+          />
+        </label>
+        <label className="toggle-row">
           <span>顯示小宮女輕聲呢喃</span>
           <input
             type="checkbox"

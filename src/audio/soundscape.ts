@@ -431,6 +431,90 @@ export class PalaceSoundscape {
     src.start(now);
   }
 
+  public playCatMeow(): void {
+    if (!this.ctx || !this.sfxBus || !this.settings.enabled) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const env = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(760, now + 0.12);
+    osc.frequency.exponentialRampToValueAtTime(480, now + 0.36);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1150, now);
+    filter.frequency.exponentialRampToValueAtTime(1650, now + 0.14);
+    filter.frequency.exponentialRampToValueAtTime(920, now + 0.36);
+    filter.Q.value = 2.6;
+
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.26, now + 0.045);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+
+    osc.connect(filter);
+    filter.connect(env);
+    env.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.46);
+  }
+
+  public playSkyLanternLaunch(): void {
+    if (!this.ctx || !this.sfxBus || !this.settings.enabled) return;
+    const chord = [293.66, 349.23, 440.0, 587.33, 698.46];
+    chord.forEach((freq, i) => {
+      if (!this.ctx || !this.sfxBus) return;
+      const now = this.ctx.currentTime + i * 0.13;
+      const osc = this.ctx.createOscillator();
+      const env = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(0.18, now + 0.08);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 3.4);
+      osc.connect(env);
+      env.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 3.6);
+    });
+  }
+
+  public playEventChime(): void {
+    if (!this.ctx || !this.sfxBus || !this.settings.enabled) return;
+    [587.33, 880.0, 1174.66].forEach((freq, i) => {
+      if (!this.ctx || !this.sfxBus) return;
+      const now = this.ctx.currentTime + i * 0.11;
+      const osc = this.ctx.createOscillator();
+      const env = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(0.16, now + 0.018);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 2.2);
+      osc.connect(env);
+      env.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 2.3);
+    });
+  }
+
+  public playSnowmanShake(): void {
+    if (!this.ctx || !this.sfxBus || !this.settings.enabled) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const env = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(920, now + 0.12);
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.15, now + 0.015);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.35);
+    osc.connect(env);
+    env.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.38);
+  }
+
   private createPinkNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
     const len = ctx.sampleRate * seconds;
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);

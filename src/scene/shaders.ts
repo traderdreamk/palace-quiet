@@ -141,10 +141,10 @@ export function createWaterMaterial(): THREE.ShaderMaterial {
         float n2 = noise(vUv * 17.5 - vec2(uTime * 0.3, uTime * 0.21));
         float ripple = n1 * 0.58 + n2 * 0.42;
 
-        // 提升線性亮度，避免 ACESFilmic 壓黑
-        vec3 deepLin = uDeepColor * 2.4 + vec3(0.02, 0.09, 0.12);
-        vec3 shallowLin = uShallowColor * 2.1 + vec3(0.04, 0.18, 0.22);
-        vec3 col = mix(deepLin, shallowLin, smoothstep(0.22, 0.78, ripple));
+        // 清透翡翠水色（即使關閉 Bloom 亦呈現溫潤碧藍光澤與清晰錦鯉）
+        vec3 deepLin = uDeepColor * 3.1 + vec3(0.035, 0.16, 0.22);
+        vec3 shallowLin = uShallowColor * 2.6 + vec3(0.08, 0.31, 0.37);
+        vec3 col = mix(deepLin, shallowLin, smoothstep(0.18, 0.78, ripple));
 
         // 菲涅爾天光反照
         float fresnel = pow(1.0 - clamp(dot(normalize(vNormalDir), normalize(vViewDir)), 0.0, 1.0), 2.4);
@@ -153,7 +153,7 @@ export function createWaterMaterial(): THREE.ShaderMaterial {
         // 風格化亮水紋細絲（呼應手繪微縮插畫水光）
         float streakWave = sin(vUv.x * 26.0 + n1 * 4.5 + uTime * 1.4) * cos(vUv.y * 14.0 - uTime * 0.9);
         float streak = smoothstep(0.68, 0.92, ripple * 0.72 + streakWave * 0.35);
-        col += vec3(0.32, 0.68, 0.75) * streak * 0.42;
+        col += vec3(0.42, 0.82, 0.88) * streak * 0.56;
 
         // 岸邊與四角晶瑩薄冰霜緣
         float iceNoise = noise(vUv * 6.0 + 2.7);
@@ -181,7 +181,7 @@ export function createWaterMaterial(): THREE.ShaderMaterial {
         col += warmRef * refSum * clamp(uLanternGlow, 0.12, 1.5) * (1.0 - iceMask * 0.55) * 0.85;
 
         // 適度透明讓池底橘白錦鯉清晰可見
-        float alpha = mix(0.68, 0.88, iceMask);
+        float alpha = mix(0.76, 0.92, iceMask);
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -196,7 +196,7 @@ export function createSnowMaterial(snowTex: THREE.Texture): THREE.ShaderMaterial
     blending: THREE.NormalBlending,
     uniforms: {
       uTime: { value: 0 },
-      uBoxSize: { value: new THREE.Vector3(78, 34, 78) },
+      uBoxSize: { value: new THREE.Vector3(98, 38, 98) },
       uFallSpeed: { value: 1.85 },
       uWind: { value: new THREE.Vector2(0.9, 0.35) },
       uOpacity: { value: 0.85 },
@@ -227,7 +227,9 @@ export function createSnowMaterial(snowTex: THREE.Texture): THREE.ShaderMaterial
         vAlpha = fadeTop * fadeBot * (0.55 + 0.45 * sin(uTime * 1.2 + aPhase));
 
         vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-        gl_PointSize = clamp((aScale * uPixelRatio * 220.0) / max(1.0, -mvPosition.z), 1.5, 20.0);
+        float nearFade = smoothstep(3.5, 11.0, -mvPosition.z);
+        vAlpha *= nearFade;
+        gl_PointSize = clamp((aScale * uPixelRatio * 135.0) / max(1.0, -mvPosition.z), 1.3, 10.5);
         gl_Position = projectionMatrix * mvPosition;
       }
     `,

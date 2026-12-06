@@ -19,6 +19,11 @@ import {
   type MaterialLibrary,
 } from './architecture';
 import {
+  createCopperVat,
+  createGuardianLion,
+  createLanternGarland,
+} from './perimeter';
+import {
   type AnimatedKoi,
   createBambooCluster,
   createKoiFish,
@@ -45,6 +50,9 @@ export interface BuiltTileInstance {
   waterMats: THREE.ShaderMaterial[];
   koiList: AnimatedKoi[];
   smokeAnchors: THREE.Vector3[];
+  plumAnchors: THREE.Vector3[];
+  garlandMats: THREE.MeshStandardMaterial[];
+  snowmanPivots: THREE.Group[];
   bellPivot?: THREE.Group;
   waypoints: TileWaypoint[];
   revealProgress: number;
@@ -318,6 +326,9 @@ export function buildTileInstance(
   const waterMats: THREE.ShaderMaterial[] = [];
   const koiList: AnimatedKoi[] = [];
   const smokeAnchors: THREE.Vector3[] = [];
+  const plumAnchors: THREE.Vector3[] = [];
+  const garlandMats: THREE.MeshStandardMaterial[] = [];
+  const snowmanPivots: THREE.Group[] = [];
   let bellPivot: THREE.Group | undefined;
   const waypoints: TileWaypoint[] = [];
   const seedBase = (gx + 7) * 31 + (gz + 11) * 17;
@@ -475,6 +486,25 @@ export function buildTileInstance(
       burner.group.position.set(0, 0, 1.9);
       contentGroup.add(burner.group);
       smokeAnchors.push(burner.smokeLocalPos.clone().add(burner.group.position).add(group.position));
+
+      // 階前雙尊漢白玉小石獅＋故宮經典「太平銅缸（門海）」
+      for (const dir of [-1, 1]) {
+        const lion = createGuardianLion(mats, 0.72, false);
+        lion.position.set(dir * 1.48, 0, 1.02);
+        contentGroup.add(lion);
+
+        const vat = createCopperVat(mats, 0.85);
+        vat.position.set(dir * 3.15, 0, 0.55);
+        contentGroup.add(vat);
+      }
+
+      // 暖閣前簷連串小紅宮燈
+      const garland = createLanternGarland(mats, 5.1, 6, lightsOn);
+      garland.group.position.set(0, 2.7, -0.02);
+      contentGroup.add(garland.group);
+      garlandMats.push(...garland.matsList);
+
+      plumAnchors.push(new THREE.Vector3(-3.2, 2.3, 2.75).add(group.position));
 
       // 右側白梅襯景
       const plum2 = createPlumTree(mats, { seed: 88, scale: 0.78, variant: 'white' });
@@ -649,6 +679,10 @@ export function buildTileInstance(
       contentGroup.add(sl.group);
       lanterns.push(sl.anim);
 
+      plumAnchors.push(
+        new THREE.Vector3(-2.6, 2.4, -2.2).add(group.position),
+        new THREE.Vector3(2.6, 2.3, 2.2).add(group.position)
+      );
       waypoints.push(
         toWorldWaypoint(new THREE.Vector3(0, 0, 0), 0, group.position, 'plum'),
         toWorldWaypoint(new THREE.Vector3(0.65, 0, 0.75), 0, group.position, 'plum')
@@ -1053,9 +1087,9 @@ export function buildTileInstance(
       const pondBottom = new THREE.Mesh(
         new THREE.BoxGeometry(TILE_SIZE - 0.04, 0.12, TILE_SIZE - 0.04),
         new THREE.MeshStandardMaterial({
-          color: '#1b5563',
-          emissive: new THREE.Color('#0c2f3a'),
-          emissiveIntensity: 0.45,
+          color: '#298396',
+          emissive: new THREE.Color('#145666'),
+          emissiveIntensity: 0.65,
           roughness: 0.9,
         })
       );
@@ -1306,6 +1340,9 @@ export function buildTileInstance(
       const burner = createIncenseBurner(mats);
       burner.group.position.set(-1.75, 0, 2.55);
       rotatedGroup.add(burner.group);
+      const vat = createCopperVat(mats, 0.82);
+      vat.position.set(2.35, 0, 1.05);
+      rotatedGroup.add(vat);
       pushRotatedSmoke(burner.smokeLocalPos.clone().add(burner.group.position));
 
       const pine = createSnowPine(mats, { seed: seedBase + 31, scale: 0.88 });
@@ -1422,6 +1459,492 @@ export function buildTileInstance(
       );
       break;
     }
+
+    case 'archway_gate': {
+      // 四柱三樓漢白玉朱紅琉璃牌坊（自動銜接四鄰御道）
+      addSeamlessBaseSlab(contentGroup, mats, key, 'snow', neighbors);
+      const dirs = openDirs.length > 0 ? openDirs : (rotation % 2 === 0 ? (['north', 'south'] as Cardinal[]) : (['east', 'west'] as Cardinal[]));
+      const hub = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.06, 2.6), mats.marble);
+      hub.position.y = 0.025;
+      hub.receiveShadow = true;
+      hub.userData = { kind: 'ground', tileKey: key };
+      contentGroup.add(hub);
+      for (const dir of dirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 1.1, style: 'marble', withCurbs: true });
+      }
+
+      const gate = new THREE.Group();
+      const xs = [-3.1, -1.35, 1.35, 3.1];
+      xs.forEach((px, i) => {
+        const isInner = i === 1 || i === 2;
+        const h = isInner ? 3.55 : 2.85;
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.62, 0.85), mats.marble);
+        base.position.set(px, 0.31, 0);
+        base.castShadow = true;
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, h, 8), mats.woodPillar);
+        col.position.set(px, h * 0.5 + 0.25, 0);
+        col.castShadow = true;
+        gate.add(base, col);
+      });
+
+      // 主樓與左右次樓彩畫額枋＋黃琉璃小頂
+      const mainBeam = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.42, 0.36), mats.eavePainting);
+      mainBeam.position.set(0, 3.45, 0);
+      gate.add(mainBeam);
+      const mainPlqTex = tex.getPlaqueTexture('清晏');
+      const mainPlqMat = new THREE.MeshStandardMaterial({
+        map: mainPlqTex,
+        emissive: new THREE.Color('#ffd37a'),
+        emissiveMap: mainPlqTex,
+        emissiveIntensity: lightsOn ? 0.42 : 0.05,
+        roughness: 0.3,
+      });
+      windowMats.push(mainPlqMat);
+      const plq = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.48, 0.14), mainPlqMat);
+      plq.position.set(0, 3.05, 0);
+      gate.add(plq);
+
+      const mainRoof = createCurvedImperialRoof(mats, {
+        width: 3.7,
+        depth: 1.6,
+        ridgeWidth: 2.5,
+        height: 0.95,
+        flare: 0.3,
+        tileType: 'yellow',
+        snowCap: true,
+      });
+      mainRoof.position.set(0, 3.72, 0);
+      gate.add(mainRoof);
+
+      for (const dir of [-1, 1]) {
+        const sb = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.32, 0.28), mats.eavePainting);
+        sb.position.set(dir * 2.22, 2.82, 0);
+        gate.add(sb);
+        const sr = createCurvedImperialRoof(mats, {
+          width: 2.25,
+          depth: 1.3,
+          ridgeWidth: 1.45,
+          height: 0.68,
+          flare: 0.24,
+          tileType: 'yellow',
+          snowCap: true,
+        });
+        sr.position.set(dir * 2.22, 3.02, 0);
+        gate.add(sr);
+
+        const lan = createPalaceLantern(mats, tex, {
+          scale: 0.88,
+          withLight: dir === -1,
+          lightIntensity: 4.0,
+          tileKey: key,
+          isOn: lightsOn,
+          phase: dir * 1.4,
+        });
+        lan.group.position.set(dir * 2.22, 2.75, 0);
+        gate.add(lan.group);
+        lanterns.push(lan.anim);
+
+        const lion = createGuardianLion(mats, 0.78, false);
+        lion.position.set(dir * 1.85, 0, 1.35);
+        gate.add(lion);
+      }
+      const gPool = createGroundGlowPool(tex, 3.2, '#ff9c3e', lightsOn ? 0.36 : 0);
+      gPool.position.set(0, 0.06, 0);
+      gate.add(gPool);
+      lanterns[0].groundPool = gPool;
+      lanterns[0].basePoolOpacity = 0.36;
+
+      rotatedGroup.add(gate);
+      waypoints.push(
+        toWorldWaypoint(new THREE.Vector3(0, 0, 1.9), rotRad, group.position, 'lantern'),
+        toWorldWaypoint(new THREE.Vector3(0, 0, -1.9), rotRad, group.position, 'stroll')
+      );
+      break;
+    }
+
+    case 'snowman_yard': {
+      // 瑞雪嬉庭：戴紅圍巾與小斗笠的雙雪人（可點擊抖雪）、成串紅燈籠、梅花與溫茶
+      addSeamlessBaseSlab(contentGroup, mats, key, 'snow', neighbors);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.18, 0.05, 8), mats.brickSnow);
+      hub.position.y = 0.024;
+      hub.receiveShadow = true;
+      hub.userData = { kind: 'ground', tileKey: key };
+      contentGroup.add(hub);
+      for (const dir of openDirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 0.9, style: 'stepping' });
+      }
+
+      const makeSnowman = (scale: number, scarfColor: string, x: number, z: number, ry: number) => {
+        const sm = new THREE.Group();
+        sm.position.set(x, 0, z);
+        sm.rotation.y = ry;
+
+        const bot = new THREE.Mesh(new THREE.SphereGeometry(0.56, 12, 10), mats.snowRoof);
+        bot.position.y = 0.44;
+        bot.castShadow = true;
+        bot.userData = { kind: 'snowman' };
+        const top = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 10), mats.snowRoof);
+        top.position.y = 1.12;
+        top.castShadow = true;
+        top.userData = { kind: 'snowman' };
+        const scarf = new THREE.Mesh(
+          new THREE.TorusGeometry(0.32, 0.085, 7, 14),
+          new THREE.MeshStandardMaterial({ color: scarfColor, roughness: 0.78 })
+        );
+        scarf.rotation.x = Math.PI / 2;
+        scarf.position.y = 0.86;
+        const tail = new THREE.Mesh(
+          new THREE.BoxGeometry(0.14, 0.34, 0.06),
+          new THREE.MeshStandardMaterial({ color: scarfColor, roughness: 0.78 })
+        );
+        tail.position.set(0.24, 0.68, 0.24);
+        tail.rotation.z = -0.22;
+        // 迷你小斗笠
+        const hat = new THREE.Mesh(
+          new THREE.ConeGeometry(0.46, 0.22, 10),
+          new THREE.MeshStandardMaterial({ color: '#c49d5d', roughness: 0.8 })
+        );
+        hat.position.y = 1.5;
+        // 豆豆眼與胡蘿蔔鼻
+        const eyeM = new THREE.MeshBasicMaterial({ color: '#1b1818' });
+        for (const d of [-1, 1]) {
+          const e = new THREE.Mesh(new THREE.SphereGeometry(0.036, 6, 5), eyeM);
+          e.position.set(d * 0.12, 1.18, 0.34);
+          sm.add(e);
+        }
+        const nose = new THREE.Mesh(
+          new THREE.ConeGeometry(0.045, 0.18, 6),
+          new THREE.MeshStandardMaterial({ color: '#e86f28', roughness: 0.5 })
+        );
+        nose.rotation.x = Math.PI / 2;
+        nose.position.set(0, 1.1, 0.42);
+        sm.add(bot, top, scarf, tail, hat, nose);
+        sm.scale.setScalar(scale);
+        contentGroup.add(sm);
+        snowmanPivots.push(sm);
+      };
+
+      makeSnowman(1.08, '#b82e2a', -2.4, -2.2, 0.55);
+      makeSnowman(0.76, '#2d6b75', -1.45, -2.7, 0.25);
+
+      // 兩根木柱拉起一串暖紅小燈籠
+      const pL = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.35, 6), mats.woodPillar);
+      pL.position.set(-3.4, 1.18, 2.4);
+      const pR = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.35, 6), mats.woodPillar);
+      pR.position.set(3.4, 1.18, 2.4);
+      contentGroup.add(pL, pR);
+
+      const garland = createLanternGarland(mats, 6.7, 8, lightsOn);
+      garland.group.position.set(0, 2.28, 2.4);
+      contentGroup.add(garland.group);
+      garlandMats.push(...garland.matsList);
+
+      const gPool = createGroundGlowPool(tex, 3.2, '#ff9438', lightsOn ? 0.32 : 0);
+      gPool.position.set(0, 0.055, 2.4);
+      contentGroup.add(gPool);
+      lanterns.push({
+        pivot: new THREE.Object3D(),
+        bodyMat: garland.matsList[0],
+        groundPool: gPool,
+        basePoolOpacity: 0.32,
+        phase: 0.9,
+        baseLightIntensity: 0,
+        baseEmissive: 2.1,
+        isOn: lightsOn,
+      });
+      const dummyLan = createStoneLantern(mats, tex, { withLight: true, tileKey: key, isOn: lightsOn });
+      dummyLan.group.position.set(2.4, 0, -2.2);
+      contentGroup.add(dummyLan.group);
+      lanterns.push(dummyLan.anim);
+
+      const plum = createPlumTree(mats, { seed: seedBase + 41, scale: 1.05, variant: 'crimson' });
+      plum.group.position.set(3.0, 0, -2.9);
+      contentGroup.add(plum.group);
+      swayTargets.push(plum.sway);
+      plumAnchors.push(new THREE.Vector3(3.0, 2.3, -2.9).add(group.position));
+
+      waypoints.push(
+        toWorldWaypoint(new THREE.Vector3(-0.9, 0, -1.2), 0, group.position, 'idle'),
+        toWorldWaypoint(new THREE.Vector3(0.4, 0, 1.4), 0, group.position, 'lantern')
+      );
+      break;
+    }
+
+    case 'study_pavilion': {
+      // 藏書靜閣：二層重簷方閣「枕雪閣」，四面茜紗書窗微亮
+      addSeamlessBaseSlab(contentGroup, mats, key, 'brick', neighbors);
+      for (const dir of openDirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 2.6, style: 'marble', withCurbs: false });
+      }
+
+      const platH = 0.44;
+      const plat = new THREE.Mesh(new THREE.BoxGeometry(5.3, platH, 5.3), mats.marble);
+      plat.position.y = platH * 0.5;
+      plat.castShadow = true;
+      plat.receiveShadow = true;
+      rotatedGroup.add(plat);
+
+      const winMat = new THREE.MeshStandardMaterial({
+        map: lightsOn ? tex.windowLitMap : tex.windowDarkMap,
+        emissive: new THREE.Color('#ffaa42'),
+        emissiveMap: tex.windowLitEmissive,
+        emissiveIntensity: lightsOn ? 1.4 : 0,
+        roughness: 0.42,
+      });
+      windowMats.push(winMat);
+
+      // 一層書閣
+      const f1H = 2.05;
+      const f1 = new THREE.Mesh(new THREE.BoxGeometry(3.8, f1H, 3.8), mats.redWall);
+      f1.position.y = platH + f1H * 0.5;
+      f1.castShadow = true;
+      f1.userData = { kind: 'light_toggle', tileKey: key };
+      rotatedGroup.add(f1);
+
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        const w = new THREE.Mesh(new THREE.PlaneGeometry(2.4, f1H * 0.72), winMat);
+        w.rotation.y = a;
+        w.position.set(Math.sin(a) * 1.93, platH + f1H * 0.48, Math.cos(a) * 1.93);
+        w.userData = { kind: 'light_toggle', tileKey: key };
+        rotatedGroup.add(w);
+      }
+      const b1 = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.28, 4.2), mats.eavePainting);
+      b1.position.y = platH + f1H - 0.1;
+      rotatedGroup.add(b1);
+
+      const plqTex = tex.getPlaqueTexture('枕雪閣');
+      const plqMat = new THREE.MeshStandardMaterial({
+        map: plqTex,
+        emissive: new THREE.Color('#ffd37a'),
+        emissiveMap: plqTex,
+        emissiveIntensity: lightsOn ? 0.38 : 0.05,
+        roughness: 0.32,
+      });
+      windowMats.push(plqMat);
+      const plq = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.48, 0.08), plqMat);
+      plq.position.set(0, platH + f1H - 0.28, 2.15);
+      plq.rotation.x = 0.2;
+      rotatedGroup.add(plq);
+
+      const r1 = createPolygonRoof(mats, 4, 3.9, 0.95, 0.36, 'green', false);
+      r1.rotation.y = Math.PI / 4;
+      r1.position.y = platH + f1H + 0.04;
+      rotatedGroup.add(r1);
+
+      // 二層藏書樓
+      const f2Y = platH + f1H + 0.85;
+      const f2H = 1.65;
+      const f2 = new THREE.Mesh(new THREE.BoxGeometry(2.75, f2H, 2.75), mats.redWall);
+      f2.position.y = f2Y + f2H * 0.5;
+      f2.castShadow = true;
+      f2.userData = { kind: 'light_toggle', tileKey: key };
+      rotatedGroup.add(f2);
+
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        const w = new THREE.Mesh(new THREE.PlaneGeometry(1.75, f2H * 0.68), winMat);
+        w.rotation.y = a;
+        w.position.set(Math.sin(a) * 1.4, f2Y + f2H * 0.48, Math.cos(a) * 1.4);
+        w.userData = { kind: 'light_toggle', tileKey: key };
+        rotatedGroup.add(w);
+      }
+
+      const r2 = createPolygonRoof(mats, 4, 3.0, 1.55, 0.38, 'green', true);
+      r2.rotation.y = Math.PI / 4;
+      r2.position.y = f2Y + f2H + 0.04;
+      rotatedGroup.add(r2);
+
+      const lan = createPalaceLantern(mats, tex, {
+        scale: 0.85,
+        withLight: true,
+        lightIntensity: 4.5,
+        tileKey: key,
+        isOn: lightsOn,
+        phase: seedBase,
+      });
+      lan.group.position.set(1.8, platH + f1H - 0.1, 2.05);
+      rotatedGroup.add(lan.group);
+      const pool = createGroundGlowPool(tex, 3.4, '#ff9c3e', lightsOn ? 0.4 : 0);
+      pool.position.set(0, 0.06, 2.9);
+      rotatedGroup.add(pool);
+      lan.anim.groundPool = pool;
+      lan.anim.basePoolOpacity = 0.4;
+      lanterns.push(lan.anim);
+
+      const bam1 = createBambooCluster(mats, { seed: seedBase + 51, count: 5 });
+      bam1.group.position.set(-3.55, 0, -3.4);
+      const bam2 = createBambooCluster(mats, { seed: seedBase + 52, count: 5 });
+      bam2.group.position.set(3.55, 0, -3.4);
+      rotatedGroup.add(bam1.group, bam2.group);
+      swayTargets.push(bam1.sway, bam2.sway);
+
+      waypoints.push(
+        toWorldWaypoint(new THREE.Vector3(0, 0, 3.55), rotRad, group.position, 'eaves'),
+        toWorldWaypoint(new THREE.Vector3(3.4, 0, 1.2), rotRad, group.position, 'idle')
+      );
+      break;
+    }
+
+    case 'grand_hall': {
+      // 崇明大殿：三層漢白玉須彌座、丹陛御路、石獅銅缸、重簷黃琉璃廡殿大頂（太和清晏）
+      addSeamlessBaseSlab(contentGroup, mats, key, 'brick', neighbors);
+      for (const dir of openDirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 3.4, style: 'marble', withCurbs: false });
+      }
+
+      // 三層漢白玉須彌座
+      const tiers: Array<[number, number, number, number]> = [
+        [8.4, 0.36, 6.8, 0.18],
+        [7.7, 0.34, 6.1, 0.53],
+        [7.0, 0.32, 5.4, 0.86],
+      ];
+      for (const [tw, th, td, ty] of tiers) {
+        const tier = new THREE.Mesh(new THREE.BoxGeometry(tw, th, td), mats.marble);
+        tier.position.set(0, ty, -0.55);
+        tier.castShadow = true;
+        tier.receiveShadow = true;
+        rotatedGroup.add(tier);
+      }
+      const baseTop = 1.02;
+
+      // 中央丹陛御路石階
+      for (let s = 0; s < 5; s++) {
+        const step = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.2, 0.4), mats.marble);
+        step.position.set(0, 0.1 + s * 0.2, 3.55 - s * 0.3);
+        step.receiveShadow = true;
+        rotatedGroup.add(step);
+      }
+      // 漢白玉雕花斜坡御路
+      const ramp = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 1.85), mats.gold);
+      ramp.position.set(0, 0.56, 2.9);
+      ramp.rotation.x = 0.55;
+      rotatedGroup.add(ramp);
+
+      // 雙尊鎏金石獅 + 雙太平銅缸 + 大香爐
+      for (const dir of [-1, 1]) {
+        const lion = createGuardianLion(mats, 0.95, true);
+        lion.position.set(dir * 1.9, 0, 3.65);
+        rotatedGroup.add(lion);
+
+        const vat = createCopperVat(mats, 1.05);
+        vat.position.set(dir * 3.15, baseTop, 1.55);
+        rotatedGroup.add(vat);
+      }
+      const burner = createIncenseBurner(mats);
+      burner.group.scale.setScalar(1.3);
+      burner.group.position.set(0, 0, 4.1);
+      rotatedGroup.add(burner.group);
+      pushRotatedSmoke(burner.smokeLocalPos.clone().multiplyScalar(1.3).add(burner.group.position));
+
+      // 主殿紅牆與五開間暖窗
+      const hallW = 6.2;
+      const hallD = 3.8;
+      const hallH = 2.6;
+      const hallZ = -0.65;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(hallW - 0.3, hallH, hallD - 0.5), mats.redWall);
+      body.position.set(0, baseTop + hallH * 0.5, hallZ - 0.15);
+      body.castShadow = true;
+      body.userData = { kind: 'light_toggle', tileKey: key };
+      rotatedGroup.add(body);
+
+      const winMat = new THREE.MeshStandardMaterial({
+        map: lightsOn ? tex.windowLitMap : tex.windowDarkMap,
+        emissive: new THREE.Color('#ffaa42'),
+        emissiveMap: tex.windowLitEmissive,
+        emissiveIntensity: lightsOn ? 1.55 : 0,
+        roughness: 0.4,
+      });
+      windowMats.push(winMat);
+      for (let i = -2; i <= 2; i++) {
+        const wm = new THREE.Mesh(new THREE.PlaneGeometry(0.92, hallH * 0.74), winMat);
+        wm.position.set(i * 1.12, baseTop + hallH * 0.46, hallZ + (hallD - 0.5) * 0.5 - 0.12);
+        wm.userData = { kind: 'light_toggle', tileKey: key };
+        rotatedGroup.add(wm);
+      }
+
+      // 六根朱漆前柱 + 彩畫額枋
+      for (let i = 0; i < 6; i++) {
+        const cx = (i / 5 - 0.5) * (hallW - 0.2);
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.135, hallH, 10), mats.woodPillar);
+        col.position.set(cx, baseTop + hallH * 0.5, hallZ + hallD * 0.5);
+        col.castShadow = true;
+        rotatedGroup.add(col);
+      }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(hallW + 0.25, 0.38, 0.32), mats.eavePainting);
+      beam.position.set(0, baseTop + hallH - 0.12, hallZ + hallD * 0.5);
+      rotatedGroup.add(beam);
+
+      const plqTex = tex.getPlaqueTexture('太和清晏');
+      const plqMat = new THREE.MeshStandardMaterial({
+        map: plqTex,
+        emissive: new THREE.Color('#ffd37a'),
+        emissiveMap: plqTex,
+        emissiveIntensity: lightsOn ? 0.45 : 0.06,
+        roughness: 0.28,
+      });
+      windowMats.push(plqMat);
+      const plq = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.56, 0.1), plqMat);
+      plq.position.set(0, baseTop + hallH - 0.32, hallZ + hallD * 0.5 + 0.24);
+      plq.rotation.x = 0.22;
+      rotatedGroup.add(plq);
+
+      // 重簷廡殿黃琉璃大頂（下簷 + 上層彩畫頸 + 上簷）
+      const roof1 = createCurvedImperialRoof(mats, {
+        width: hallW + 2.2,
+        depth: hallD + 2.1,
+        ridgeWidth: hallW * 0.78,
+        height: 1.25,
+        flare: 0.42,
+        tileType: 'yellow',
+        snowCap: true,
+        icicles: true,
+      });
+      roof1.position.set(0, baseTop + hallH + 0.08, hallZ);
+      rotatedGroup.add(roof1);
+
+      const upperNeck = new THREE.Mesh(new THREE.BoxGeometry(hallW * 0.72, 0.78, hallD * 0.6), mats.eavePainting);
+      upperNeck.position.set(0, baseTop + hallH + 1.22, hallZ);
+      rotatedGroup.add(upperNeck);
+
+      const roof2 = createCurvedImperialRoof(mats, {
+        width: hallW * 0.94,
+        depth: hallD * 0.9,
+        ridgeWidth: hallW * 0.58,
+        height: 1.85,
+        flare: 0.44,
+        tileType: 'yellow',
+        snowCap: true,
+      });
+      roof2.position.set(0, baseTop + hallH + 1.56, hallZ);
+      rotatedGroup.add(roof2);
+
+      // 前簷雙宮燈 + 地面暖光暈
+      for (const dir of [-1, 1]) {
+        const lan = createPalaceLantern(mats, tex, {
+          scale: 1.0,
+          withLight: dir === -1,
+          lightIntensity: 6.0,
+          tileKey: key,
+          isOn: lightsOn,
+          phase: dir * 1.1,
+        });
+        lan.group.position.set(dir * 2.15, baseTop + hallH - 0.16, hallZ + hallD * 0.5 + 0.14);
+        rotatedGroup.add(lan.group);
+        lanterns.push(lan.anim);
+      }
+      const bigPool = createGroundGlowPool(tex, 4.6, '#ff9c3e', lightsOn ? 0.48 : 0);
+      bigPool.position.set(0, baseTop + 0.04, hallZ + hallD * 0.5 + 0.9);
+      rotatedGroup.add(bigPool);
+      lanterns[0].groundPool = bigPool;
+      lanterns[0].basePoolOpacity = 0.48;
+
+      waypoints.push(
+        toWorldWaypoint(new THREE.Vector3(-2.6, 0, 3.85), rotRad, group.position, 'lantern'),
+        toWorldWaypoint(new THREE.Vector3(2.6, 0, 3.85), rotRad, group.position, 'eaves')
+      );
+      break;
+    }
   }
 
   if (animateReveal) {
@@ -1441,16 +1964,20 @@ export function buildTileInstance(
     waterMats,
     koiList,
     smokeAnchors,
+    plumAnchors,
+    garlandMats,
+    snowmanPivots,
     bellPivot,
     waypoints,
     revealProgress: animateReveal ? 0 : 1,
     dispose: () => {
       for (const wm of waterMats) wm.dispose();
       for (const m of windowMats) m.dispose();
+      for (const gm of garlandMats) gm.dispose();
       for (const l of lanterns) {
         if (l.glowSprite) l.glowSprite.material.dispose();
         if (l.groundPool) (l.groundPool.material as THREE.Material).dispose();
-        if (!windowMats.includes(l.bodyMat)) l.bodyMat.dispose();
+        if (!windowMats.includes(l.bodyMat) && !garlandMats.includes(l.bodyMat)) l.bodyMat.dispose();
       }
       group.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
