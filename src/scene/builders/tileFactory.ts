@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { TILE_SIZE } from '../../data/modules';
-import type { MaidActivity, TileRecord } from '../../types/palace';
+import type { MaidActivity, NeighborMask, TileRecord } from '../../types/palace';
 import { createWaterMaterial } from '../shaders';
 import type { TextureLibrary } from '../textures';
 import {
   type AnimatedLantern,
   createCurvedImperialRoof,
+  createGroundGlowPool,
   createHangingBell,
   createImperialHall,
   createIncenseBurner,
@@ -34,6 +35,7 @@ export interface TileWaypoint {
 
 export interface BuiltTileInstance {
   key: string;
+  neighborSig: string;
   record: TileRecord;
   group: THREE.Group;
   contentGroup: THREE.Group;
@@ -45,20 +47,28 @@ export interface BuiltTileInstance {
   smokeAnchors: THREE.Vector3[];
   bellPivot?: THREE.Group;
   waypoints: TileWaypoint[];
-  revealProgress: number; // 0..1 破霧升起過場動畫
+  revealProgress: number;
   dispose: () => void;
 }
 
-/** 基礎微縮地塊厚底座（漢白玉緣邊＋青磚或積雪表面） */
-function addBaseSlab(
+// 統一全皇城對接道路寬度與半格距離（確保任意兩塊地塊無縫對齊！）
+const HALF = TILE_SIZE * 0.5; // 5.0
+const ROAD_W = 2.2;
+const CURB_W = 0.2;
+
+type Cardinal = 'north' | 'south' | 'east' | 'west';
+
+/** 無縫微縮地塊底座：僅在未連接的外緣繪製漢白玉邊條，內部拼接完全平整無黑縫 */
+function addSeamlessBaseSlab(
   parent: THREE.Group,
   mats: MaterialLibrary,
   tileKey: string,
-  surface: 'snow' | 'brick' | 'pond'
+  surface: 'snow' | 'brick' | 'pond',
+  neighbors: NeighborMask
 ): void {
   const slabH = 0.72;
   const sub = new THREE.Mesh(
-    new THREE.BoxGeometry(TILE_SIZE - 0.04, slabH, TILE_SIZE - 0.04),
+    new THREE.BoxGeometry(TILE_SIZE + 0.02, slabH, TILE_SIZE + 0.02),
     mats.baseEarth
   );
   sub.position.y = -slabH * 0.5 - 0.02;
@@ -67,27 +77,223 @@ function addBaseSlab(
 
   if (surface !== 'pond') {
     const top = new THREE.Mesh(
-      new THREE.BoxGeometry(TILE_SIZE - 0.02, 0.08, TILE_SIZE - 0.02),
+      new THREE.BoxGeometry(TILE_SIZE + 0.02, 0.08, TILE_SIZE + 0.02),
       surface === 'brick' ? mats.brickSnow : mats.snow
     );
     top.position.y = -0.02;
     top.receiveShadow = true;
     top.userData = { kind: 'ground', tileKey };
     parent.add(top);
-
-    // 淡雅漢白玉邊條
-    const rim = new THREE.Mesh(
-      new THREE.BoxGeometry(TILE_SIZE, 0.06, TILE_SIZE),
-      mats.marble
-    );
-    rim.position.y = -0.07;
-    rim.receiveShadow = true;
-    parent.add(rim);
   }
+
+  // 僅在外側懸空邊緣加漢白玉圍邊
+  const rimThick = 0.14;
+  const rimH = 0.11;
+  if (!neighbors.north) {
+    const r = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE + 0.04, rimH, rimThick), mats.marble);
+    r.position.set(0, -0.04, -HALF);
+    parent.add(r);
+  }
+  if (!neighbors.south) {
+    const r = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE + 0.04, rimH, rimThick), mats.marble);
+    r.position.set(0, -0.04, HALF);
+    parent.add(r);
+  }
+  if (!neighbors.east) {
+    const r = new THREE.Mesh(new THREE.BoxGeometry(rimThick, rimH, TILE_SIZE + 0.04), mats.marble);
+    r.position.set(HALF, -0.04, 0);
+    parent.add(r);
+  }
+  if (!neighbors.west) {
+    const r = new THREE.Mesh(new THREE.BoxGeometry(rimThick, rimH, TILE_SIZE + 0.04), mats.marble);
+    r.position.set(-HALF, -0.04, 0);
+    parent.add(r);
+  }
+}
+
+/** 世界座標向指定方位延伸一條標準寬度（2.2）的青石宮道臂，精準接齊 ±5.0 */
+function addRoadArm(
+  worldParent: THREE.Group,
+  mats: MaterialLibrary,
+  tileKey: string,
+  dir: Cardinal,
+  options: { startDist?: number; style?: 'brick' | 'marble' | 'stepping'; withCurbs?: boolean; y?: number } = {}
+): void {
+  const { startDist = 0, style = 'brick', withCurbs = true, y = 0.024 } = options;
+  const len = HALF - startDist + 0.03;
+  if (len <= 0.1) return;
+  const mid = startDist + len * 0.5;
+  const isNS = dir === 'north' || dir === 'south';
+  const sign = dir === 'south' || dir === 'east' ? 1 : -1;
+
+  if (style === 'stepping') {
+    // 園林雅致青石汀步（仍保證邊緣有一塊標準接頭與鄰格對齊）
+    const edgePad = new THREE.Mesh(
+      new THREE.BoxGeometry(isNS ? ROAD_W : 1.05, 0.052, isNS ? 1.05 : ROAD_W),
+      mats.brickSnow
+    );
+    edgePad.position.set(isNS ? 0 : sign * (HALF - 0.5), y, isNS ? sign * (HALF - 0.5) : 0);
+    edgePad.receiveShadow = true;
+    edgePad.userData = { kind: 'ground', tileKey };
+    worldParent.add(edgePad);
+
+    const steps = Math.max(2, Math.floor((len - 0.9) / 1.15));
+    for (let i = 0; i < steps; i++) {
+      const d = startDist + 0.55 + ((i + 0.5) / steps) * (len - 1.45);
+      const jitter = (i % 2 === 0 ? -0.18 : 0.18);
+      const stone = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.54, 0.58, 0.055, 7),
+        i % 2 === 0 ? mats.marble : mats.brickSnow
+      );
+      stone.position.set(isNS ? jitter : sign * d, y + 0.005, isNS ? sign * d : jitter);
+      stone.receiveShadow = true;
+      stone.userData = { kind: 'ground', tileKey };
+      worldParent.add(stone);
+    }
+    return;
+  }
+
+  const mat = style === 'marble' ? mats.marble : mats.brickSnow;
+  const deck = new THREE.Mesh(
+    new THREE.BoxGeometry(isNS ? ROAD_W : len, 0.056, isNS ? len : ROAD_W),
+    mat
+  );
+  deck.position.set(isNS ? 0 : sign * mid, y, isNS ? sign * mid : 0);
+  deck.receiveShadow = true;
+  deck.userData = { kind: 'ground', tileKey };
+  worldParent.add(deck);
+
+  if (withCurbs) {
+    const curbOffset = ROAD_W * 0.5 + CURB_W * 0.5;
+    for (const side of [-1, 1]) {
+      const curb = new THREE.Mesh(
+        new THREE.BoxGeometry(isNS ? CURB_W : len, 0.088, isNS ? len : CURB_W),
+        mats.marble
+      );
+      curb.position.set(
+        isNS ? side * curbOffset : sign * mid,
+        y + 0.015,
+        isNS ? sign * mid : side * curbOffset
+      );
+      curb.receiveShadow = true;
+      worldParent.add(curb);
+    }
+  }
+}
+
+/** 繪製一段抄手長廊的單向延伸臂（從中心 hub 延伸至 ±5.0） */
+function addCorridorArm(
+  worldParent: THREE.Group,
+  mats: MaterialLibrary,
+  tex: TextureLibrary,
+  tileKey: string,
+  dir: Cardinal,
+  lightsOn: boolean,
+  lanterns: AnimatedLantern[],
+  startDist = 1.25
+): void {
+  const len = HALF - startDist + 0.04;
+  const w = 2.4;
+  const platH = 0.24;
+  const colH = 2.15;
+  const mid = startDist + len * 0.5;
+
+  const arm = new THREE.Group();
+  const rotMap: Record<Cardinal, number> = {
+    east: 0,
+    west: Math.PI,
+    north: Math.PI / 2,
+    south: -Math.PI / 2,
+  };
+  arm.rotation.y = rotMap[dir];
+
+  // 台基與青磚廊道
+  const rim = new THREE.Mesh(new THREE.BoxGeometry(len, platH, w + 0.24), mats.marble);
+  rim.position.set(mid, platH * 0.44, 0);
+  rim.receiveShadow = true;
+  arm.add(rim);
+
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(len + 0.04, platH, w), mats.brickSnow);
+  floor.position.set(mid, platH * 0.5, 0);
+  floor.receiveShadow = true;
+  floor.userData = { kind: 'ground', tileKey };
+  arm.add(floor);
+
+  // 朱漆廊柱
+  for (const cx of [startDist + len * 0.48, HALF - 0.36]) {
+    for (const side of [-1, 1]) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.098, colH, 8), mats.woodPillar);
+      col.position.set(cx, platH + colH * 0.5, side * (w * 0.42));
+      col.castShadow = true;
+      arm.add(col);
+    }
+  }
+
+  // 彩畫橫枋 + 美人靠矮欄
+  for (const side of [-1, 1]) {
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(len, 0.25, 0.16), mats.eavePainting);
+    beam.position.set(mid, platH + colH - 0.12, side * (w * 0.42));
+    arm.add(beam);
+
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(len - 0.2, 0.075, 0.22), mats.woodPillar);
+    seat.position.set(mid, platH + 0.34, side * (w * 0.44));
+    arm.add(seat);
+  }
+
+  // 翡翠綠琉璃雪頂長廊屋面
+  const roof = createCurvedImperialRoof(mats, {
+    width: len + 0.4,
+    depth: w + 1.25,
+    ridgeWidth: len + 0.15,
+    height: 0.96,
+    flare: 0.1,
+    tileType: 'green',
+    snowCap: true,
+    icicles: false,
+  });
+  roof.position.set(mid, platH + colH + 0.01, 0);
+  arm.add(roof);
+
+  // 廊下懸掛宮燈
+  const lan = createPalaceLantern(mats, tex, {
+    scale: 0.78,
+    withLight: false,
+    tileKey,
+    isOn: lightsOn,
+    phase: mid + rotMap[dir],
+  });
+  lan.group.position.set(startDist + len * 0.55, platH + colH - 0.1, 0);
+  arm.add(lan.group);
+
+  const pool = createGroundGlowPool(tex, 1.75, '#ff9a3a', lightsOn ? 0.28 : 0);
+  pool.position.set(startDist + len * 0.55, platH + 0.03, 0);
+  arm.add(pool);
+  lan.anim.groundPool = pool;
+  lan.anim.basePoolOpacity = 0.28;
+  lanterns.push(lan.anim);
+
+  worldParent.add(arm);
+}
+
+/** 將局部座標點轉為世界座標 */
+function toWorldWaypoint(
+  localPos: THREE.Vector3,
+  rotationRad: number,
+  tileWorldOrigin: THREE.Vector3,
+  activity: MaidActivity
+): TileWaypoint {
+  return {
+    activity,
+    localPos: localPos
+      .clone()
+      .applyAxisAngle(new THREE.Vector3(0, 1, 0), rotationRad)
+      .add(tileWorldOrigin),
+  };
 }
 
 export function buildTileInstance(
   record: TileRecord,
+  neighbors: NeighborMask,
   mats: MaterialLibrary,
   tex: TextureLibrary,
   animateReveal: boolean
@@ -96,9 +302,15 @@ export function buildTileInstance(
   const group = new THREE.Group();
   group.position.set(gx * TILE_SIZE, 0, gz * TILE_SIZE);
 
+  // contentGroup 承載破霧升起動畫（不旋轉，供世界座標自動接路使用）
   const contentGroup = new THREE.Group();
-  contentGroup.rotation.y = (rotation * Math.PI) / 2;
   group.add(contentGroup);
+
+  // rotatedGroup 承載支援手動 90° 旋轉的主體建築
+  const rotRad = (rotation * Math.PI) / 2;
+  const rotatedGroup = new THREE.Group();
+  rotatedGroup.rotation.y = rotRad;
+  contentGroup.add(rotatedGroup);
 
   const lanterns: AnimatedLantern[] = [];
   const windowMats: THREE.MeshStandardMaterial[] = [];
@@ -110,36 +322,60 @@ export function buildTileInstance(
   const waypoints: TileWaypoint[] = [];
   const seedBase = (gx + 7) * 31 + (gz + 11) * 17;
 
-  const pushLocalSmoke = (local: THREE.Vector3) => {
-    const rotated = local.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), (rotation * Math.PI) / 2);
-    smokeAnchors.push(rotated.add(group.position));
+  const pushRotatedSmoke = (local: THREE.Vector3) => {
+    const r = local.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), rotRad);
+    smokeAnchors.push(r.add(group.position));
   };
+
+  const openDirs: Cardinal[] = [];
+  if (neighbors.north) openDirs.push('north');
+  if (neighbors.south) openDirs.push('south');
+  if (neighbors.east) openDirs.push('east');
+  if (neighbors.west) openDirs.push('west');
 
   switch (moduleId) {
     case 'main_courtyard': {
-      addBaseSlab(contentGroup, mats, key, 'brick');
+      addSeamlessBaseSlab(contentGroup, mats, key, 'brick', neighbors);
 
-      // 四角柔白積雪堆，讓庭院保留「掃開一條路、旁有新雪」的日常感
+      // 四角柔白積雪堆（若有東西鄰居則自動避讓通道）
       const snowPatches: Array<[number, number, number, number]> = [
-        [-3.5, 2.7, 2.6, 2.8],
-        [3.4, 2.6, 2.8, 3.0],
-        [-3.9, -1.8, 1.9, 3.6],
-        [3.9, -1.8, 1.9, 3.6],
+        [-3.55, 3.15, 2.4, 2.1],
+        [3.55, 3.15, 2.4, 2.1],
+        [-3.9, -2.15, 1.85, 2.8],
+        [3.9, -2.15, 1.85, 2.8],
       ];
       for (const [sx, sz, sw, sd] of snowPatches) {
-        const patch = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.055, sd), mats.snow);
-        patch.position.set(sx, 0.025, sz);
+        const patch = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.048, sd), mats.snow);
+        patch.position.set(sx, 0.022, sz);
         patch.receiveShadow = true;
         patch.userData = { kind: 'ground', tileKey: key };
         contentGroup.add(patch);
       }
 
-      // 中軸漢白玉御道石板
-      const walkway = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.06, 5.2), mats.marble);
-      walkway.position.set(0, 0.025, 2.35);
-      walkway.receiveShadow = true;
-      walkway.userData = { kind: 'ground', tileKey: key };
-      contentGroup.add(walkway);
+      // 統一寬度的南向漢白玉主道，精準對齊 +5.0
+      addRoadArm(contentGroup, mats, key, 'south', {
+        startDist: 0.4,
+        style: 'marble',
+        withCurbs: false,
+        y: 0.028,
+      });
+      // 若東西側有闢開新院，自動拉出標準寬度對接青石小道
+      if (neighbors.east) {
+        addRoadArm(contentGroup, mats, key, 'east', {
+          startDist: 1.0,
+          style: 'marble',
+          withCurbs: false,
+          y: 0.028,
+        });
+      }
+      if (neighbors.west) {
+        addRoadArm(contentGroup, mats, key, 'west', {
+          startDist: 1.0,
+          style: 'marble',
+          withCurbs: false,
+          y: 0.028,
+        });
+      }
 
       // 主殿：三開間「入夢」暖閣
       const hall = createImperialHall(mats, tex, {
@@ -159,43 +395,60 @@ export function buildTileInstance(
       lanterns.push(...hall.lanterns);
       windowMats.push(...hall.windowMats);
 
-      // 北側故宮紅牆背屏（半包圍微縮構圖，前方留空不擋鏡頭）
-      const backWall = createPalaceWall(mats, TILE_SIZE - 0.15, 2.15);
-      backWall.position.set(0, 0, -4.62);
-      contentGroup.add(backWall);
+      // 北側故宮紅牆背屏（若北邊已闢開新境，則改為左右短屏留出後門月洞過道感）
+      if (neighbors.north) {
+        for (const dir of [-1, 1]) {
+          const wing = createPalaceWall(mats, 3.3, 2.05);
+          wing.position.set(dir * 3.15, 0, -4.62);
+          contentGroup.add(wing);
+        }
+        addRoadArm(contentGroup, mats, key, 'north', {
+          startDist: 3.3,
+          style: 'marble',
+          withCurbs: false,
+          y: 0.028,
+        });
+      } else {
+        const backWall = createPalaceWall(mats, TILE_SIZE - 0.08, 2.15);
+        backWall.position.set(0, 0, -4.62);
+        contentGroup.add(backWall);
+      }
 
+      // 東西側紅牆僅在該方向未開通時加長
       for (const dir of [-1, 1]) {
-        const sideWall = createPalaceWall(mats, 4.1, 1.85);
+        const open = dir === 1 ? neighbors.east : neighbors.west;
+        const wLen = open ? 2.8 : 4.1;
+        const sideWall = createPalaceWall(mats, wLen, 1.85);
         sideWall.rotation.y = Math.PI / 2;
-        sideWall.position.set(dir * 4.62, 0, -2.6);
+        sideWall.position.set(dir * 4.62, 0, -4.55 + wLen * 0.5);
         contentGroup.add(sideWall);
       }
 
-      // 左前老紅梅樹（雪夜裡的一點嫣紅）
-      const plum = createPlumTree(mats, { seed: 42, scale: 1.08, variant: 'crimson' });
-      plum.group.position.set(-3.15, 0, 2.1);
+      // 左前老紅梅樹
+      const plum = createPlumTree(mats, { seed: 42, scale: 1.06, variant: 'crimson' });
+      plum.group.position.set(-3.25, 0, 2.75);
       contentGroup.add(plum.group);
       swayTargets.push(plum.sway);
 
       // 右前覆雪石桌石凳與青銅小茶壺
-      const table = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.52, 0.09, 8), mats.marble);
-      table.position.set(2.9, 0.58, 2.35);
+      const table = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.5, 0.09, 8), mats.marble);
+      table.position.set(3.05, 0.58, 2.85);
       table.castShadow = true;
       const tableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.56, 8), mats.marble);
-      tableLeg.position.set(2.9, 0.28, 2.35);
+      tableLeg.position.set(3.05, 0.28, 2.85);
       const teapot = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), mats.bronze);
-      teapot.position.set(2.85, 0.69, 2.32);
+      teapot.position.set(3.0, 0.69, 2.82);
       const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.03, 0.05, 6), mats.marble);
-      cup.position.set(3.04, 0.65, 2.42);
+      cup.position.set(3.19, 0.65, 2.92);
       contentGroup.add(table, tableLeg, teapot, cup);
       for (const a of [0.4, 2.5, 4.6]) {
-        const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.36, 8), mats.marble);
-        stool.position.set(2.9 + Math.cos(a) * 0.9, 0.18, 2.35 + Math.sin(a) * 0.9);
+        const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.23, 0.36, 8), mats.marble);
+        stool.position.set(3.05 + Math.cos(a) * 0.86, 0.18, 2.85 + Math.sin(a) * 0.86);
         stool.castShadow = true;
         contentGroup.add(stool);
       }
 
-      // 右側庭院立柱宮燈
+      // 庭院立柱宮燈 + 石燈籠
       const poleL = createPoleLantern(mats, tex, {
         withLight: true,
         height: 2.3,
@@ -203,95 +456,135 @@ export function buildTileInstance(
         isOn: lightsOn,
         phase: 2.1,
       });
-      poleL.group.position.set(2.2, 0, 3.6);
+      poleL.group.position.set(2.05, 0, 3.85);
       poleL.group.rotation.y = Math.PI;
       contentGroup.add(poleL.group);
       lanterns.push(poleL.anim);
 
-      // 左側覆雪石燈籠
       const stoneL = createStoneLantern(mats, tex, {
         withLight: false,
         tileKey: key,
         isOn: lightsOn,
       });
-      stoneL.group.position.set(-2.15, 0, 3.45);
+      stoneL.group.position.set(-2.05, 0, 3.7);
       contentGroup.add(stoneL.group);
       lanterns.push(stoneL.anim);
 
-      // 中庭青銅香爐（裊裊檀煙）
+      // 中庭青銅香爐
       const burner = createIncenseBurner(mats);
-      burner.group.position.set(0, 0, 1.85);
+      burner.group.position.set(0, 0, 1.9);
       contentGroup.add(burner.group);
-      pushLocalSmoke(burner.smokeLocalPos.clone().add(burner.group.position));
+      smokeAnchors.push(burner.smokeLocalPos.clone().add(burner.group.position).add(group.position));
 
-      // 右側矮白梅襯景
+      // 右側白梅襯景
       const plum2 = createPlumTree(mats, { seed: 88, scale: 0.78, variant: 'white' });
-      plum2.group.position.set(3.55, 0, 0.4);
+      plum2.group.position.set(3.75, 0, -0.95);
       contentGroup.add(plum2.group);
       swayTargets.push(plum2.sway);
 
       waypoints.push(
-        { localPos: new THREE.Vector3(0, 0, 3.35), activity: 'idle' },
-        { localPos: new THREE.Vector3(-1.85, 0, 2.45), activity: 'plum' },
-        { localPos: new THREE.Vector3(1.45, 0, 2.95), activity: 'lantern' },
-        { localPos: new THREE.Vector3(-1.35, 0, 1.35), activity: 'eaves' },
-        { localPos: new THREE.Vector3(1.55, 0, 1.45), activity: 'eaves' }
+        toWorldWaypoint(new THREE.Vector3(0, 0, 3.45), 0, group.position, 'idle'),
+        toWorldWaypoint(new THREE.Vector3(-1.85, 0, 2.65), 0, group.position, 'plum'),
+        toWorldWaypoint(new THREE.Vector3(1.45, 0, 3.1), 0, group.position, 'lantern'),
+        toWorldWaypoint(new THREE.Vector3(-1.45, 0, 1.15), 0, group.position, 'eaves'),
+        toWorldWaypoint(new THREE.Vector3(1.55, 0, 1.15), 0, group.position, 'eaves')
       );
       break;
     }
 
     case 'blank_snow': {
-      addBaseSlab(contentGroup, mats, key, 'snow');
-      // 幾塊淡淡露出積雪的青石踏步與一處小雪丘
-      for (let i = 0; i < 4; i++) {
-        const st = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.04, 0.7), mats.brickSnow);
-        st.position.set((i % 2 === 0 ? -0.4 : 0.4), 0.025, -2.4 + i * 1.6);
-        st.receiveShadow = true;
-        st.userData = { kind: 'ground', tileKey: key };
-        contentGroup.add(st);
+      addSeamlessBaseSlab(contentGroup, mats, key, 'snow', neighbors);
+      for (const dir of openDirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 0.4, style: 'stepping' });
       }
+      const centerStone = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.68, 0.72, 0.052, 7),
+        mats.brickSnow
+      );
+      centerStone.position.y = 0.025;
+      centerStone.receiveShadow = true;
+      centerStone.userData = { kind: 'ground', tileKey: key };
+      contentGroup.add(centerStone);
+
       const stoneL = createStoneLantern(mats, tex, { tileKey: key, isOn: lightsOn });
-      stoneL.group.position.set(2.8, 0, -2.6);
+      stoneL.group.position.set(2.9, 0, -2.7);
       contentGroup.add(stoneL.group);
       lanterns.push(stoneL.anim);
 
       waypoints.push(
-        { localPos: new THREE.Vector3(0, 0, 0), activity: 'stroll' },
-        { localPos: new THREE.Vector3(-1.8, 0, 1.5), activity: 'idle' }
+        toWorldWaypoint(new THREE.Vector3(0, 0, 0), 0, group.position, 'stroll'),
+        toWorldWaypoint(new THREE.Vector3(-1.8, 0, 1.5), 0, group.position, 'idle')
       );
       break;
     }
 
     case 'courtyard_path': {
-      addBaseSlab(contentGroup, mats, key, 'snow');
-      // 縱向青磚宮道 + 漢白玉路緣
-      const road = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.06, TILE_SIZE - 0.04), mats.brickSnow);
-      road.position.y = 0.025;
-      road.receiveShadow = true;
-      road.userData = { kind: 'ground', tileKey: key };
-      contentGroup.add(road);
+      addSeamlessBaseSlab(contentGroup, mats, key, 'snow', neighbors);
 
-      for (const dir of [-1, 1]) {
-        const curb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, TILE_SIZE - 0.04), mats.marble);
-        curb.position.set(dir * 1.72, 0.05, 0);
-        curb.receiveShadow = true;
-        contentGroup.add(curb);
+      // 自動四鄰接路：有哪個鄰居就接哪個方向（直道 / L 轉角 / T 路口 / 十字御道）
+      const activeDirs: Cardinal[] =
+        openDirs.length >= 2
+          ? [...openDirs]
+          : openDirs.length === 1
+            ? (() => {
+                // 只有 1 個鄰居時，依手動 rotation 延伸成直道或 L 轉角，方便玩家預鋪方向
+                const d = openDirs[0];
+                const opp: Record<Cardinal, Cardinal> = {
+                  north: 'south',
+                  south: 'north',
+                  east: 'west',
+                  west: 'east',
+                };
+                const all: Cardinal[] = ['north', 'east', 'south', 'west'];
+                const extra = rotation % 2 === 0 ? opp[d] : all[(all.indexOf(d) + 1) % 4];
+                return [d, extra];
+              })()
+            : rotation % 2 === 0
+              ? ['north', 'south']
+              : ['east', 'west'];
+
+      // 中央交會廣場方磚
+      const hubSize = ROAD_W + CURB_W * 2;
+      const hubBase = new THREE.Mesh(new THREE.BoxGeometry(hubSize, 0.052, hubSize), mats.marble);
+      hubBase.position.y = 0.02;
+      hubBase.receiveShadow = true;
+      contentGroup.add(hubBase);
+
+      const hubTop = new THREE.Mesh(new THREE.BoxGeometry(ROAD_W + 0.02, 0.058, ROAD_W + 0.02), mats.brickSnow);
+      hubTop.position.y = 0.0245;
+      hubTop.receiveShadow = true;
+      hubTop.userData = { kind: 'ground', tileKey: key };
+      contentGroup.add(hubTop);
+
+      for (const d of activeDirs) {
+        addRoadArm(contentGroup, mats, key, d, {
+          startDist: ROAD_W * 0.5,
+          style: 'brick',
+          withCurbs: true,
+        });
       }
 
-      // 單側故宮紅牆矮垣（留出視覺透氣感）
-      const wall = createPalaceWall(mats, TILE_SIZE - 0.2, 1.65);
-      wall.rotation.y = Math.PI / 2;
-      wall.position.set(-3.95, 0, 0);
-      contentGroup.add(wall);
+      // 僅在沒有路的背側（優先北側或西側）加上矮紅宮牆，避免擋住鏡頭與道路
+      if (!activeDirs.includes('north') && activeDirs.length <= 2) {
+        const wall = createPalaceWall(mats, TILE_SIZE - 0.12, 1.55);
+        wall.position.set(0, 0, -3.95);
+        contentGroup.add(wall);
+      } else if (!activeDirs.includes('west') && activeDirs.length <= 2) {
+        const wall = createPalaceWall(mats, TILE_SIZE - 0.12, 1.55);
+        wall.rotation.y = Math.PI / 2;
+        wall.position.set(-3.95, 0, 0);
+        contentGroup.add(wall);
+      }
 
-      // 兩盞立柱宮燈
+      // 兩隅對稱宮燈（永不擋路）
       const l1 = createPoleLantern(mats, tex, {
         withLight: true,
         tileKey: key,
         isOn: lightsOn,
         phase: seedBase * 0.1,
       });
-      l1.group.position.set(-2.35, 0, -2.4);
+      l1.group.position.set(-2.3, 0, -2.3);
+      l1.group.rotation.y = -Math.PI / 4;
       contentGroup.add(l1.group);
       lanterns.push(l1.anim);
 
@@ -301,47 +594,44 @@ export function buildTileInstance(
         isOn: lightsOn,
         phase: seedBase * 0.2 + 1.5,
       });
-      l2.group.position.set(2.35, 0, 2.4);
-      l2.group.rotation.y = Math.PI;
+      l2.group.position.set(2.3, 0, 2.3);
+      l2.group.rotation.y = (3 * Math.PI) / 4;
       contentGroup.add(l2.group);
       lanterns.push(l2.anim);
 
-      const smallPlum = createPlumTree(mats, { seed: seedBase + 3, scale: 0.75, variant: 'crimson' });
-      smallPlum.group.position.set(3.2, 0, -2.5);
+      const smallPlum = createPlumTree(mats, { seed: seedBase + 3, scale: 0.78, variant: 'crimson' });
+      smallPlum.group.position.set(3.25, 0, -2.7);
       contentGroup.add(smallPlum.group);
       swayTargets.push(smallPlum.sway);
 
       waypoints.push(
-        { localPos: new THREE.Vector3(0, 0, -2.2), activity: 'lantern' },
-        { localPos: new THREE.Vector3(0, 0, 2.2), activity: 'stroll' }
+        toWorldWaypoint(new THREE.Vector3(0, 0, 0), 0, group.position, 'lantern'),
+        toWorldWaypoint(new THREE.Vector3(activeDirs.includes('east') ? 2.6 : 0, 0, activeDirs.includes('south') ? 2.6 : 0), 0, group.position, 'stroll')
       );
       break;
     }
 
     case 'plum_garden': {
-      addBaseSlab(contentGroup, mats, key, 'snow');
-      // 曲折青石汀步
-      const steps: Array<[number, number]> = [
-        [0, -3.6],
-        [-0.7, -2.1],
-        [-0.2, -0.6],
-        [0.8, 0.9],
-        [0.4, 2.4],
-        [0, 3.7],
-      ];
-      for (const [sx, sz] of steps) {
-        const s = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.62, 0.07, 7), mats.marble);
-        s.position.set(sx, 0.03, sz);
-        s.receiveShadow = true;
-        s.userData = { kind: 'ground', tileKey: key };
-        contentGroup.add(s);
+      addSeamlessBaseSlab(contentGroup, mats, key, 'snow', neighbors);
+
+      // 中央梅庭圓石 + 自動往所有已闢鄰居延伸汀步小徑
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.22, 0.056, 8), mats.marble);
+      hub.position.y = 0.028;
+      hub.receiveShadow = true;
+      hub.userData = { kind: 'ground', tileKey: key };
+      contentGroup.add(hub);
+
+      const dirs = openDirs.length > 0 ? openDirs : (['north', 'south'] as Cardinal[]);
+      for (const dir of dirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 0.9, style: 'stepping' });
       }
 
+      // 四隅錯落紅白冬梅（留出中央十字路徑不擋行）
       const trees: Array<[number, number, number, 'crimson' | 'white']> = [
-        [-2.7, -2.1, 1.15, 'crimson'],
-        [2.6, -1.6, 1.0, 'white'],
-        [-2.4, 2.3, 0.95, 'white'],
-        [2.9, 2.1, 1.12, 'crimson'],
+        [-2.95, -2.65, 1.15, 'crimson'],
+        [2.85, -2.55, 1.0, 'white'],
+        [-2.75, 2.85, 0.95, 'white'],
+        [3.0, 2.75, 1.12, 'crimson'],
       ];
       trees.forEach(([tx, tz, sc, v], idx) => {
         const p = createPlumTree(mats, { seed: seedBase + idx * 11, scale: sc, variant: v });
@@ -350,35 +640,40 @@ export function buildTileInstance(
         swayTargets.push(p.sway);
       });
 
-      const rock = createTaihuRock(mats, { seed: seedBase + 5, scale: 1.05 });
-      rock.position.set(-2.9, 0, 0.25);
+      const rock = createTaihuRock(mats, { seed: seedBase + 5, scale: 0.95 });
+      rock.position.set(-2.7, 0, 1.6);
       contentGroup.add(rock);
 
       const sl = createStoneLantern(mats, tex, { withLight: true, tileKey: key, isOn: lightsOn });
-      sl.group.position.set(1.9, 0, 0.2);
+      sl.group.position.set(1.85, 0, 1.75);
       contentGroup.add(sl.group);
       lanterns.push(sl.anim);
 
       waypoints.push(
-        { localPos: new THREE.Vector3(-0.2, 0, -0.6), activity: 'plum' },
-        { localPos: new THREE.Vector3(0.8, 0, 0.9), activity: 'plum' }
+        toWorldWaypoint(new THREE.Vector3(0, 0, 0), 0, group.position, 'plum'),
+        toWorldWaypoint(new THREE.Vector3(0.65, 0, 0.75), 0, group.position, 'plum')
       );
       break;
     }
 
     case 'bamboo_grove': {
-      addBaseSlab(contentGroup, mats, key, 'snow');
-      const path = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.05, TILE_SIZE - 0.8), mats.brickSnow);
-      path.position.y = 0.02;
-      path.receiveShadow = true;
-      path.userData = { kind: 'ground', tileKey: key };
-      contentGroup.add(path);
+      addSeamlessBaseSlab(contentGroup, mats, key, 'snow', neighbors);
+      const hub = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.056, 2.3), mats.brickSnow);
+      hub.position.y = 0.026;
+      hub.receiveShadow = true;
+      hub.userData = { kind: 'ground', tileKey: key };
+      contentGroup.add(hub);
+
+      const dirs = openDirs.length > 0 ? openDirs : (['north', 'south'] as Cardinal[]);
+      for (const dir of dirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 1.0, style: 'brick', withCurbs: false });
+      }
 
       const spots: Array<[number, number, number]> = [
-        [-2.8, -2.5, 7],
-        [-2.9, 1.8, 6],
-        [2.9, -2.2, 6],
-        [2.7, 2.4, 7],
+        [-3.05, -2.9, 7],
+        [-3.0, 2.75, 6],
+        [3.0, -2.8, 6],
+        [2.95, 2.85, 7],
       ];
       spots.forEach(([bx, bz, c], idx) => {
         const b = createBambooCluster(mats, { seed: seedBase + idx * 9, count: c });
@@ -387,179 +682,308 @@ export function buildTileInstance(
         swayTargets.push(b.sway);
       });
 
-      // 覆霜古井
+      // 覆霜古井（置於右前象限不擋路）
       const well = new THREE.Group();
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.74, 0.58, 10, 1, false), mats.marble);
-      rim.position.y = 0.29;
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.72, 0.56, 10, 1, false), mats.marble);
+      rim.position.y = 0.28;
       rim.castShadow = true;
       const hole = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.48, 0.48, 0.6, 10),
-        new THREE.MeshBasicMaterial({ color: '#0b1924' })
+        new THREE.CylinderGeometry(0.46, 0.46, 0.58, 10),
+        new THREE.MeshBasicMaterial({ color: '#0d2936' })
       );
-      hole.position.y = 0.3;
-      const wellSnow = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.08, 5, 10), mats.snowRoof);
+      hole.position.y = 0.29;
+      const wellSnow = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.08, 5, 10), mats.snowRoof);
       wellSnow.rotation.x = Math.PI / 2;
-      wellSnow.position.y = 0.59;
+      wellSnow.position.y = 0.57;
       well.add(rim, hole, wellSnow);
-      well.position.set(2.3, 0, 0.15);
+      well.position.set(2.3, 0, 1.95);
       contentGroup.add(well);
 
       const sl = createStoneLantern(mats, tex, { withLight: true, tileKey: key, isOn: lightsOn });
-      sl.group.position.set(-1.6, 0, 0.1);
+      sl.group.position.set(-1.95, 0, -1.85);
       contentGroup.add(sl.group);
       lanterns.push(sl.anim);
 
       waypoints.push(
-        { localPos: new THREE.Vector3(0, 0, 0.2), activity: 'idle' },
-        { localPos: new THREE.Vector3(0.4, 0, -2.1), activity: 'stroll' }
+        toWorldWaypoint(new THREE.Vector3(0, 0, 0), 0, group.position, 'idle'),
+        toWorldWaypoint(new THREE.Vector3(0.4, 0, 1.8), 0, group.position, 'stroll')
       );
       break;
     }
 
     case 'pine_rockery': {
-      addBaseSlab(contentGroup, mats, key, 'snow');
+      addSeamlessBaseSlab(contentGroup, mats, key, 'snow', neighbors);
+
+      // 往所有已闢鄰居延伸汀步小徑，讓蒼松疊石也能自然連通
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.18, 0.05, 8), mats.brickSnow);
+      hub.position.y = 0.024;
+      hub.receiveShadow = true;
+      hub.userData = { kind: 'ground', tileKey: key };
+      contentGroup.add(hub);
+      for (const dir of openDirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 0.9, style: 'stepping' });
+      }
+
       const p1 = createSnowPine(mats, { seed: seedBase + 1, scale: 1.18 });
-      p1.group.position.set(-2.2, 0, -1.8);
-      const p2 = createSnowPine(mats, { seed: seedBase + 2, scale: 0.92 });
-      p2.group.position.set(2.5, 0, -1.2);
-      const p3 = createSnowPine(mats, { seed: seedBase + 3, scale: 0.85 });
-      p3.group.position.set(2.2, 0, 2.5);
+      p1.group.position.set(-2.85, 0, -2.7);
+      const p2 = createSnowPine(mats, { seed: seedBase + 2, scale: 0.96 });
+      p2.group.position.set(2.9, 0, -2.5);
+      const p3 = createSnowPine(mats, { seed: seedBase + 3, scale: 0.9 });
+      p3.group.position.set(2.85, 0, 2.75);
       contentGroup.add(p1.group, p2.group, p3.group);
       swayTargets.push(p1.sway, p2.sway, p3.sway);
 
-      const r1 = createTaihuRock(mats, { seed: seedBase + 8, scale: 1.55 });
-      r1.position.set(0.2, 0, -0.4);
-      const r2 = createTaihuRock(mats, { seed: seedBase + 12, scale: 0.95 });
-      r2.position.set(-1.8, 0, 1.9);
+      const r1 = createTaihuRock(mats, { seed: seedBase + 8, scale: 1.35 });
+      r1.position.set(-2.55, 0, 2.45);
+      const r2 = createTaihuRock(mats, { seed: seedBase + 12, scale: 0.85 });
+      r2.position.set(2.15, 0, -1.75);
       contentGroup.add(r1, r2);
 
       const sl = createStoneLantern(mats, tex, { withLight: true, tileKey: key, isOn: lightsOn });
-      sl.group.position.set(-0.2, 0, 2.35);
+      sl.group.position.set(-1.7, 0, 1.75);
       contentGroup.add(sl.group);
       lanterns.push(sl.anim);
 
       waypoints.push(
-        { localPos: new THREE.Vector3(-0.9, 0, 3.1), activity: 'idle' },
-        { localPos: new THREE.Vector3(1.2, 0, 1.5), activity: 'stroll' }
+        toWorldWaypoint(new THREE.Vector3(0, 0, 0.2), 0, group.position, 'idle'),
+        toWorldWaypoint(new THREE.Vector3(1.1, 0, 1.2), 0, group.position, 'stroll')
       );
       break;
     }
 
     case 'corridor': {
-      addBaseSlab(contentGroup, mats, key, 'snow');
-      const len = TILE_SIZE - 0.04;
-      const w = 2.6;
-      const platH = 0.28;
+      addSeamlessBaseSlab(contentGroup, mats, key, 'snow', neighbors);
+
+      // 偵測相鄰長廊：自動長成直廊、L 轉角廊、T 字廊、十字迴廊！
+      const cDirs: Cardinal[] = [];
+      if (neighbors.northCorridor) cDirs.push('north');
+      if (neighbors.southCorridor) cDirs.push('south');
+      if (neighbors.eastCorridor) cDirs.push('east');
+      if (neighbors.westCorridor) cDirs.push('west');
+
+      // 若周圍只有 0~1 個長廊，依手動 rotation 與已闢鄰居補足主軸兩端
+      if (cDirs.length === 0) {
+        if (rotation % 2 === 0) cDirs.push('east', 'west');
+        else cDirs.push('north', 'south');
+      } else if (cDirs.length === 1) {
+        const opp: Record<Cardinal, Cardinal> = {
+          north: 'south',
+          south: 'north',
+          east: 'west',
+          west: 'east',
+        };
+        const d = cDirs[0];
+        // 若另一側有已闢非長廊鄰居則優先朝向該側，否則拉成直線
+        const altCandidates: Cardinal[] = [opp[d], ...openDirs.filter((x) => x !== d)];
+        const picked =
+          rotation % 2 === 1 && altCandidates.length > 1
+            ? altCandidates[1]
+            : altCandidates[0];
+        if (!cDirs.includes(picked)) cDirs.push(picked);
+      }
+
+      const platH = 0.24;
       const colH = 2.15;
+      const hubW = 2.68;
 
-      const floor = new THREE.Mesh(new THREE.BoxGeometry(len, platH, w), mats.brickSnow);
-      floor.position.y = platH * 0.5;
-      floor.receiveShadow = true;
-      floor.userData = { kind: 'ground', tileKey: key };
-      contentGroup.add(floor);
+      const isStraightEW = cDirs.length === 2 && cDirs.includes('east') && cDirs.includes('west');
+      const isStraightNS = cDirs.length === 2 && cDirs.includes('north') && cDirs.includes('south');
 
-      const baseRim = new THREE.Mesh(new THREE.BoxGeometry(len, platH, w + 0.3), mats.marble);
-      baseRim.position.y = platH * 0.42;
-      contentGroup.add(baseRim);
+      if (isStraightEW || isStraightNS) {
+        // 直線長廊：一整條流暢翡翠綠琉璃雪頂
+        const straight = new THREE.Group();
+        if (isStraightNS) straight.rotation.y = Math.PI / 2;
 
-      // 兩側四對朱柱與美人靠
-      const xs = [-4.2, -1.4, 1.4, 4.2];
-      for (const cx of xs) {
-        for (const dir of [-1, 1]) {
-          const col = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, colH, 8), mats.woodPillar);
-          col.position.set(cx, platH + colH * 0.5, dir * (w * 0.42));
-          col.castShadow = true;
-          contentGroup.add(col);
+        const len = TILE_SIZE + 0.04;
+        const w = 2.4;
+        const rim = new THREE.Mesh(new THREE.BoxGeometry(len, platH, w + 0.24), mats.marble);
+        rim.position.y = platH * 0.44;
+        rim.receiveShadow = true;
+        straight.add(rim);
+
+        const floor = new THREE.Mesh(new THREE.BoxGeometry(len, platH, w), mats.brickSnow);
+        floor.position.y = platH * 0.5;
+        floor.receiveShadow = true;
+        floor.userData = { kind: 'ground', tileKey: key };
+        straight.add(floor);
+
+        for (const cx of [-4.2, -1.6, 1.6, 4.2]) {
+          for (const side of [-1, 1]) {
+            const col = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.098, colH, 8), mats.woodPillar);
+            col.position.set(cx, platH + colH * 0.5, side * (w * 0.42));
+            col.castShadow = true;
+            straight.add(col);
+          }
         }
-      }
-      // 彩畫橫枋
-      for (const dir of [-1, 1]) {
-        const beam = new THREE.Mesh(new THREE.BoxGeometry(len, 0.26, 0.18), mats.eavePainting);
-        beam.position.set(0, platH + colH - 0.12, dir * (w * 0.42));
-        contentGroup.add(beam);
+        for (const side of [-1, 1]) {
+          const beam = new THREE.Mesh(new THREE.BoxGeometry(len, 0.25, 0.16), mats.eavePainting);
+          beam.position.set(0, platH + colH - 0.12, side * (w * 0.42));
+          straight.add(beam);
 
-        // 矮欄（美人靠）
-        const seat = new THREE.Mesh(new THREE.BoxGeometry(len - 0.4, 0.08, 0.24), mats.woodPillar);
-        seat.position.set(0, platH + 0.36, dir * (w * 0.44));
-        contentGroup.add(seat);
-      }
+          // 若側邊有已闢非長廊鄰居，中間留出缺口供青石路進出！
+          const sideWorldDir: Cardinal = isStraightEW
+            ? side === -1
+              ? 'north'
+              : 'south'
+            : side === -1
+              ? 'west'
+              : 'east';
+          const hasSideDoor = openDirs.includes(sideWorldDir);
+          if (hasSideDoor) {
+            for (const bx of [-3.2, 3.2]) {
+              const seg = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.075, 0.22), mats.woodPillar);
+              seg.position.set(bx, platH + 0.34, side * (w * 0.44));
+              straight.add(seg);
+            }
+          } else {
+            const seat = new THREE.Mesh(new THREE.BoxGeometry(len - 0.4, 0.075, 0.22), mats.woodPillar);
+            seat.position.set(0, platH + 0.34, side * (w * 0.44));
+            straight.add(seat);
+          }
+        }
 
-      // 翡翠綠琉璃長廊雪頂
-      const roof = createCurvedImperialRoof(mats, {
-        width: len + 0.3,
-        depth: w + 1.35,
-        ridgeWidth: len - 0.6,
-        height: 1.05,
-        flare: 0.18,
-        tileType: 'green',
-        snowCap: true,
-        icicles: true,
-      });
-      roof.position.y = platH + colH + 0.02;
-      contentGroup.add(roof);
+        const roof = createCurvedImperialRoof(mats, {
+          width: len + 0.25,
+          depth: w + 1.35,
+          ridgeWidth: len - 0.2,
+          height: 1.05,
+          flare: 0.14,
+          tileType: 'green',
+          snowCap: true,
+          icicles: true,
+        });
+        roof.position.y = platH + colH + 0.02;
+        straight.add(roof);
 
-      // 廊下三盞暖燈
-      [-2.8, 0, 2.8].forEach((lx, i) => {
-        const lan = createPalaceLantern(mats, tex, {
-          scale: 0.82,
-          withLight: i === 1,
-          lightIntensity: 4.0,
-          lightDistance: 9.5,
+        [-2.8, 0, 2.8].forEach((lx, i) => {
+          const lan = createPalaceLantern(mats, tex, {
+            scale: 0.82,
+            withLight: i === 1,
+            lightIntensity: 4.2,
+            tileKey: key,
+            isOn: lightsOn,
+            phase: i * 1.4,
+          });
+          lan.group.position.set(lx, platH + colH - 0.1, 0);
+          straight.add(lan.group);
+          const pool = createGroundGlowPool(tex, 1.9, '#ff9a38', lightsOn ? 0.3 : 0);
+          pool.position.set(lx, platH + 0.03, 0);
+          straight.add(pool);
+          lan.anim.groundPool = pool;
+          lan.anim.basePoolOpacity = 0.3;
+          lanterns.push(lan.anim);
+        });
+
+        contentGroup.add(straight);
+      } else {
+        // L 轉角 / T 字口 / 十字迴廊：中央交會台基＋精緻翡翠綠攢尖方亭接頭，避免屋簷穿幫與地板重疊
+        const hubRim = new THREE.Mesh(new THREE.BoxGeometry(hubW + 0.24, platH, hubW + 0.24), mats.marble);
+        hubRim.position.y = platH * 0.44;
+        hubRim.receiveShadow = true;
+        contentGroup.add(hubRim);
+
+        const hubFloor = new THREE.Mesh(new THREE.BoxGeometry(hubW, platH + 0.004, hubW), mats.brickSnow);
+        hubFloor.position.y = platH * 0.5;
+        hubFloor.receiveShadow = true;
+        hubFloor.userData = { kind: 'ground', tileKey: key };
+        contentGroup.add(hubFloor);
+
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const col = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.105, colH, 8), mats.woodPillar);
+            col.position.set(sx * 1.08, platH + colH * 0.5, sz * 1.08);
+            col.castShadow = true;
+            contentGroup.add(col);
+          }
+        }
+        for (const d of cDirs) {
+          addCorridorArm(contentGroup, mats, tex, key, d, lightsOn, lanterns, 1.2);
+        }
+        const hubBeam = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.28, 2.55), mats.eavePainting);
+        hubBeam.position.y = platH + colH - 0.1;
+        contentGroup.add(hubBeam);
+
+        const cornerRoof = createPolygonRoof(mats, 4, 2.72, 1.42, 0.34, 'green', true);
+        cornerRoof.rotation.y = Math.PI / 4;
+        cornerRoof.position.y = platH + colH + 0.06;
+        contentGroup.add(cornerRoof);
+
+        const cLan = createPalaceLantern(mats, tex, {
+          scale: 0.92,
+          withLight: true,
+          lightIntensity: 4.4,
           tileKey: key,
           isOn: lightsOn,
-          phase: i * 1.4,
+          phase: seedBase * 0.3,
         });
-        lan.group.position.set(lx, platH + colH - 0.1, 0);
-        contentGroup.add(lan.group);
-        lanterns.push(lan.anim);
-      });
+        cLan.group.position.set(0, platH + colH - 0.12, 0);
+        contentGroup.add(cLan.group);
+        const pool = createGroundGlowPool(tex, 2.3, '#ff9a38', lightsOn ? 0.34 : 0);
+        pool.position.set(0, platH + 0.035, 0);
+        contentGroup.add(pool);
+        cLan.anim.groundPool = pool;
+        cLan.anim.basePoolOpacity = 0.34;
+        lanterns.push(cLan.anim);
+      }
 
-      // 廊外點綴小梅與翠竹
-      const plum = createPlumTree(mats, { seed: seedBase + 19, scale: 0.82, variant: 'crimson' });
-      plum.group.position.set(-2.5, 0, 3.0);
+      // 朝向非長廊的已闢鄰居，自動補一段標準寬度青石引道與矮台階
+      for (const d of openDirs) {
+        if (!cDirs.includes(d)) {
+          addRoadArm(contentGroup, mats, key, d, {
+            startDist: 1.25,
+            style: 'brick',
+            withCurbs: true,
+          });
+        }
+      }
+
+      // 角落點綴梅花與翠竹（永遠避開十字軸）
+      const plum = createPlumTree(mats, { seed: seedBase + 19, scale: 0.78, variant: 'crimson' });
+      plum.group.position.set(-3.2, 0, 3.2);
       contentGroup.add(plum.group);
       swayTargets.push(plum.sway);
 
       const bam = createBambooCluster(mats, { seed: seedBase + 23, count: 5 });
-      bam.group.position.set(2.4, 0, -3.0);
+      bam.group.position.set(3.15, 0, -3.15);
       contentGroup.add(bam.group);
       swayTargets.push(bam.sway);
 
       waypoints.push(
-        { localPos: new THREE.Vector3(-2.4, platH, 0), activity: 'eaves' },
-        { localPos: new THREE.Vector3(0, platH, 0), activity: 'lantern' },
-        { localPos: new THREE.Vector3(2.4, platH, 0), activity: 'eaves' }
+        toWorldWaypoint(new THREE.Vector3(0, platH, 0), 0, group.position, 'lantern'),
+        toWorldWaypoint(
+          new THREE.Vector3(cDirs.includes('east') ? 2.5 : -2.2, platH, cDirs.includes('south') ? 2.5 : 0),
+          0,
+          group.position,
+          'eaves'
+        )
       );
       break;
     }
 
     case 'hex_pavilion': {
-      addBaseSlab(contentGroup, mats, key, 'snow');
+      addSeamlessBaseSlab(contentGroup, mats, key, 'snow', neighbors);
 
-      // 四向小雪徑連通
-      for (const rot of [0, Math.PI / 2]) {
-        const p = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.05, TILE_SIZE - 0.2), mats.brickSnow);
-        p.rotation.y = rot;
-        p.position.y = 0.02;
-        p.receiveShadow = true;
-        p.userData = { kind: 'ground', tileKey: key };
-        contentGroup.add(p);
+      // 僅向已闢開的相鄰地塊延伸統一寬度（2.2）青石徑，不再出現突兀死路！
+      for (const dir of openDirs) {
+        addRoadArm(contentGroup, mats, key, dir, {
+          startDist: 2.3,
+          style: 'brick',
+          withCurbs: true,
+        });
       }
 
-      // 漢白玉六角圓台
       const platH = 0.42;
-      const plat = new THREE.Mesh(new THREE.CylinderGeometry(2.85, 3.05, platH, 6), mats.marble);
+      const plat = new THREE.Mesh(new THREE.CylinderGeometry(2.88, 3.08, platH, 6), mats.marble);
       plat.position.y = platH * 0.5;
       plat.castShadow = true;
       plat.receiveShadow = true;
       contentGroup.add(plat);
 
-      const floor = new THREE.Mesh(new THREE.CylinderGeometry(2.55, 2.55, 0.05, 6), mats.brickSnow);
+      const floor = new THREE.Mesh(new THREE.CylinderGeometry(2.58, 2.58, 0.05, 6), mats.brickSnow);
       floor.position.y = platH + 0.01;
       floor.receiveShadow = true;
       contentGroup.add(floor);
 
-      // 六根朱柱
       const colH = 2.3;
       const colR = 2.15;
       for (let i = 0; i < 6; i++) {
@@ -570,7 +994,6 @@ export function buildTileInstance(
         contentGroup.add(col);
       }
 
-      // 雙層攢尖飛簷屋頂（重簷六角亭！）
       const lowerRoof = createPolygonRoof(mats, 6, 3.25, 1.0, 0.34, 'yellow', false);
       lowerRoof.position.y = platH + colH - 0.02;
       contentGroup.add(lowerRoof);
@@ -583,7 +1006,6 @@ export function buildTileInstance(
       upperRoof.position.y = platH + colH + 1.05;
       contentGroup.add(upperRoof);
 
-      // 亭中石桌暖茶＋中央懸掛大宮燈
       const table = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.56, 0.1, 8), mats.marble);
       table.position.y = platH + 0.62;
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 0.58, 8), mats.marble);
@@ -594,110 +1016,171 @@ export function buildTileInstance(
         scale: 1.05,
         withLight: true,
         lightIntensity: 5.2,
-        lightDistance: 11.5,
         tileKey: key,
         isOn: lightsOn,
         phase: seedBase,
       });
       centerLan.group.position.set(0, platH + colH - 0.06, 0);
       contentGroup.add(centerLan.group);
+      const pool = createGroundGlowPool(tex, 2.6, '#ffa03c', lightsOn ? 0.44 : 0);
+      pool.position.y = platH + 0.045;
+      contentGroup.add(pool);
+      centerLan.anim.groundPool = pool;
+      centerLan.anim.basePoolOpacity = 0.44;
       lanterns.push(centerLan.anim);
 
-      // 角落紅梅襯托
       const plum = createPlumTree(mats, { seed: seedBase + 7, scale: 0.88, variant: 'crimson' });
-      plum.group.position.set(-3.3, 0, -3.1);
+      plum.group.position.set(-3.35, 0, -3.2);
       contentGroup.add(plum.group);
       swayTargets.push(plum.sway);
 
+      const plumW = createPlumTree(mats, { seed: seedBase + 14, scale: 0.72, variant: 'white' });
+      plumW.group.position.set(3.35, 0, 3.25);
+      contentGroup.add(plumW.group);
+      swayTargets.push(plumW.sway);
+
       waypoints.push(
-        { localPos: new THREE.Vector3(0, 0, 3.55), activity: 'eaves' },
-        { localPos: new THREE.Vector3(3.5, 0, 0), activity: 'idle' }
+        toWorldWaypoint(new THREE.Vector3(0, 0, 3.6), 0, group.position, 'eaves'),
+        toWorldWaypoint(new THREE.Vector3(3.55, 0, 0), 0, group.position, 'idle')
       );
       break;
     }
 
     case 'lotus_pond': {
-      addBaseSlab(contentGroup, mats, key, 'pond');
+      addSeamlessBaseSlab(contentGroup, mats, key, 'pond', neighbors);
 
-      // 池底深翠石底
+      // 透亮青玉石池底（讓清透水面與橘白錦鯉有層次，不再黑成一片）
       const pondBottom = new THREE.Mesh(
-        new THREE.BoxGeometry(TILE_SIZE - 0.1, 0.12, TILE_SIZE - 0.1),
-        new THREE.MeshStandardMaterial({ color: '#0a2028', roughness: 0.95 })
+        new THREE.BoxGeometry(TILE_SIZE - 0.04, 0.12, TILE_SIZE - 0.04),
+        new THREE.MeshStandardMaterial({
+          color: '#1b5563',
+          emissive: new THREE.Color('#0c2f3a'),
+          emissiveIntensity: 0.45,
+          roughness: 0.9,
+        })
       );
-      pondBottom.position.y = -0.45;
+      pondBottom.position.y = -0.44;
       pondBottom.receiveShadow = true;
       contentGroup.add(pondBottom);
 
       // 四周漢白玉池岸與雪邊
-      const bankW = 1.05;
+      const bankW = 0.96;
       const sides: Array<[number, number, number, number]> = [
-        [0, -(TILE_SIZE - bankW) * 0.5, TILE_SIZE, bankW],
-        [0, (TILE_SIZE - bankW) * 0.5, TILE_SIZE, bankW],
-        [-(TILE_SIZE - bankW) * 0.5, 0, bankW, TILE_SIZE - bankW * 2],
-        [(TILE_SIZE - bankW) * 0.5, 0, bankW, TILE_SIZE - bankW * 2],
+        [0, -(TILE_SIZE - bankW) * 0.5, TILE_SIZE + 0.02, bankW],
+        [0, (TILE_SIZE - bankW) * 0.5, TILE_SIZE + 0.02, bankW],
+        [-(TILE_SIZE - bankW) * 0.5, 0, bankW, TILE_SIZE - bankW * 2 + 0.02],
+        [(TILE_SIZE - bankW) * 0.5, 0, bankW, TILE_SIZE - bankW * 2 + 0.02],
       ];
       for (const [bx, bz, bw, bd] of sides) {
-        const bank = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.55, bd), mats.marble);
-        bank.position.set(bx, -0.2, bz);
+        const bank = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.54, bd), mats.marble);
+        bank.position.set(bx, -0.22, bz);
         bank.receiveShadow = true;
         bank.userData = { kind: 'ground', tileKey: key };
         contentGroup.add(bank);
 
-        const sn = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.92, 0.06, bd * 0.92), mats.snow);
-        sn.position.set(bx, 0.1, bz);
+        const sn = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.9, 0.055, bd * 0.9), mats.snow);
+        sn.position.set(bx, 0.065, bz);
         sn.receiveShadow = true;
         contentGroup.add(sn);
       }
 
-      // 自訂 GLSL 半結冰翡翠水面
+      // 校準後清透翡翠 GLSL 水面
       const waterMat = createWaterMaterial();
       waterMats.push(waterMat);
       const waterPlane = new THREE.Mesh(
-        new THREE.PlaneGeometry(TILE_SIZE - bankW * 1.85, TILE_SIZE - bankW * 1.85, 24, 24),
+        new THREE.PlaneGeometry(TILE_SIZE - bankW * 1.82, TILE_SIZE - bankW * 1.82, 20, 20),
         waterMat
       );
       waterPlane.rotation.x = -Math.PI / 2;
-      waterPlane.position.y = -0.06;
+      waterPlane.position.y = -0.05;
       contentGroup.add(waterPlane);
 
-      // 漢白玉小拱橋（橫跨池面）
-      const bridgeSegs = 9;
-      for (let i = 0; i < bridgeSegs; i++) {
-        const t = i / (bridgeSegs - 1) - 0.5;
-        const bx = t * (TILE_SIZE - 1.2);
-        const by = Math.cos(t * Math.PI) * 0.55 + 0.08;
-        const slope = -Math.sin(t * Math.PI) * 0.22;
-        const deck = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.16, 1.85), mats.marble);
-        deck.position.set(bx, by, 0);
-        deck.rotation.z = slope;
-        deck.castShadow = true;
-        deck.receiveShadow = true;
-        deck.userData = { kind: 'ground', tileKey: key };
-        contentGroup.add(deck);
+      // 自動決定拱橋連接方位：主軸依 rotation（橫/縱），若有垂直側已闢鄰居自動長出八角觀魚台＋支橋！
+      const primaryDirs: Cardinal[] = rotation % 2 === 0 ? ['east', 'west'] : ['north', 'south'];
+      const bridgeDirs = new Set<Cardinal>(primaryDirs);
+      for (const d of openDirs) bridgeDirs.add(d);
 
-        for (const dir of [-1, 1]) {
-          const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.48, 0.12), mats.marble);
-          post.position.set(bx, by + 0.28, dir * 0.85);
-          contentGroup.add(post);
-        }
+      // 中央八角白玉觀魚小台
+      const hasSpur = bridgeDirs.size > 2;
+      const centerY = hasSpur ? 0.42 : 0.56;
+      if (hasSpur) {
+        const island = new THREE.Mesh(new THREE.CylinderGeometry(1.48, 1.56, 0.18, 8), mats.marble);
+        island.position.y = centerY;
+        island.castShadow = true;
+        island.receiveShadow = true;
+        island.userData = { kind: 'ground', tileKey: key };
+        contentGroup.add(island);
+
+        const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.05, 0.85, 8), mats.marble);
+        pier.position.y = centerY - 0.5;
+        contentGroup.add(pier);
       }
 
-      // 4 尾緩游錦鯉
-      const koiColors = ['#f05a28', '#ff9b38', '#f5e8dc', '#e04228'];
+      // 每條連接方向都用標準寬度（ROAD_W = 2.2）漢白玉拱橋精準對齊 ±5.0
+      for (const dir of bridgeDirs) {
+        const isNS = dir === 'north' || dir === 'south';
+        const sign = dir === 'south' || dir === 'east' ? 1 : -1;
+        const startR = hasSpur ? 1.15 : 0.0;
+        const segs = hasSpur ? 4 : 5;
+        for (let i = 0; i < segs; i++) {
+          const u = (i + 0.5) / segs; // 0 = 中心, 1 = 邊界
+          const dist = THREE.MathUtils.lerp(startR, HALF - 0.32, u);
+          const segLen = (HALF - startR) / segs + 0.14;
+          const by = THREE.MathUtils.lerp(centerY, 0.04, Math.pow(u, 1.35));
+          const slope = (centerY - 0.04) * 0.24 * sign;
+
+          const deck = new THREE.Mesh(
+            new THREE.BoxGeometry(isNS ? ROAD_W : segLen, 0.15, isNS ? segLen : ROAD_W),
+            mats.marble
+          );
+          deck.position.set(isNS ? 0 : sign * dist, by, isNS ? sign * dist : 0);
+          if (isNS) deck.rotation.x = slope;
+          else deck.rotation.z = -slope;
+          deck.castShadow = true;
+          deck.receiveShadow = true;
+          deck.userData = { kind: 'ground', tileKey: key };
+          contentGroup.add(deck);
+
+          for (const side of [-1, 1]) {
+            const pOff = ROAD_W * 0.5 - 0.08;
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.42, 0.11), mats.marble);
+            post.position.set(
+              isNS ? side * pOff : sign * dist,
+              by + 0.25,
+              isNS ? sign * dist : side * pOff
+            );
+            contentGroup.add(post);
+          }
+        }
+        // 邊界平整石板接頭（確保跟宮道／長廊／亭子零縫隙銜接）
+        const apron = new THREE.Mesh(
+          new THREE.BoxGeometry(isNS ? ROAD_W : 0.65, 0.06, isNS ? 0.65 : ROAD_W),
+          mats.marble
+        );
+        apron.position.set(isNS ? 0 : sign * (HALF - 0.31), 0.072, isNS ? sign * (HALF - 0.31) : 0);
+        apron.receiveShadow = true;
+        contentGroup.add(apron);
+      }
+
+      // 5 尾亮橘／金白緩游錦鯉
+      const koiColors = ['#ff5e2b', '#ffaa38', '#fff4e6', '#ff4726', '#ffc652'];
       koiColors.forEach((col, i) => {
         const koi = createKoiFish(col);
+        koi.scale.setScalar(1.18);
         contentGroup.add(koi);
+        const qx = i % 2 === 0 ? -2.2 : 2.2;
+        const qz = i < 2 ? -2.2 : i < 4 ? 2.2 : -1.9;
         koiList.push({
           mesh: koi,
-          center: new THREE.Vector3(i % 2 === 0 ? -1.4 : 1.5, -0.22, i < 2 ? -2.1 : 2.1),
-          radiusX: 1.15 + (i % 2) * 0.4,
-          radiusZ: 0.85 + (i % 3) * 0.2,
+          center: new THREE.Vector3(qx, -0.19, qz),
+          radiusX: 0.95 + (i % 2) * 0.28,
+          radiusZ: 0.78 + (i % 3) * 0.18,
           speed: 0.45 + i * 0.08,
-          phase: i * 1.7,
+          phase: i * 1.45,
         });
       });
 
-      // 兩角覆雪假山與暖燈（與水面 Shader 倒影位置呼應）
+      // 三角暖燈與太湖石（與水面 Shader 碎金倒影位置呼應）
       const l1 = createPoleLantern(mats, tex, {
         withLight: true,
         height: 2.15,
@@ -705,31 +1188,45 @@ export function buildTileInstance(
         isOn: lightsOn,
         phase: 0.7,
       });
-      l1.group.position.set(-3.4, 0.08, -3.2);
+      l1.group.position.set(-3.75, 0.06, -3.65);
       l1.group.rotation.y = -Math.PI / 4;
       contentGroup.add(l1.group);
       lanterns.push(l1.anim);
 
-      const l2 = createStoneLantern(mats, tex, { withLight: false, tileKey: key, isOn: lightsOn });
-      l2.group.position.set(3.4, 0.08, 3.2);
+      const l2 = createPoleLantern(mats, tex, {
+        withLight: false,
+        height: 2.05,
+        tileKey: key,
+        isOn: lightsOn,
+        phase: 2.4,
+      });
+      l2.group.position.set(3.75, 0.06, 3.65);
+      l2.group.rotation.y = (3 * Math.PI) / 4;
       contentGroup.add(l2.group);
       lanterns.push(l2.anim);
 
-      const rock = createTaihuRock(mats, { seed: seedBase + 15, scale: 0.9 });
-      rock.position.set(3.4, 0.08, -3.3);
+      const l3 = createStoneLantern(mats, tex, { withLight: false, tileKey: key, isOn: lightsOn });
+      l3.group.position.set(-3.75, 0.06, 3.65);
+      contentGroup.add(l3.group);
+      lanterns.push(l3.anim);
+
+      const rock = createTaihuRock(mats, { seed: seedBase + 15, scale: 0.86 });
+      rock.position.set(3.65, 0.06, -3.65);
       contentGroup.add(rock);
 
       waypoints.push(
-        { localPos: new THREE.Vector3(0, 0.68, 0), activity: 'pond' },
-        { localPos: new THREE.Vector3(-3.8, 0.14, 0), activity: 'pond' },
-        { localPos: new THREE.Vector3(3.8, 0.14, 0), activity: 'pond' }
+        toWorldWaypoint(new THREE.Vector3(0, centerY + 0.1, 0), 0, group.position, 'pond'),
+        toWorldWaypoint(new THREE.Vector3(bridgeDirs.has('west') ? -3.7 : 0, 0.1, bridgeDirs.has('north') ? -3.7 : 0), 0, group.position, 'pond')
       );
       break;
     }
 
     case 'lantern_plaza': {
-      addBaseSlab(contentGroup, mats, key, 'brick');
-      // 中央漢白玉八卦／方庭紋台
+      addSeamlessBaseSlab(contentGroup, mats, key, 'brick', neighbors);
+      for (const dir of openDirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 2.7, style: 'marble', withCurbs: false });
+      }
+
       const dais = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.16, 5.6), mats.marble);
       dais.position.y = 0.08;
       dais.receiveShadow = true;
@@ -740,14 +1237,12 @@ export function buildTileInstance(
       inner.position.y = 0.19;
       contentGroup.add(inner);
 
-      // 中央香爐
       const burner = createIncenseBurner(mats);
       burner.group.scale.setScalar(1.22);
       burner.group.position.set(0, 0.2, 0);
       contentGroup.add(burner.group);
-      pushLocalSmoke(burner.smokeLocalPos.clone().multiplyScalar(1.22).add(burner.group.position));
+      smokeAnchors.push(burner.smokeLocalPos.clone().multiplyScalar(1.22).add(burner.group.position).add(group.position));
 
-      // 四隅高柱宮燈
       const corners: Array<[number, number, number]> = [
         [-2.75, -2.75, -Math.PI / 4],
         [2.75, -2.75, (-3 * Math.PI) / 4],
@@ -756,7 +1251,7 @@ export function buildTileInstance(
       ];
       corners.forEach(([cx, cz, ry], idx) => {
         const pl = createPoleLantern(mats, tex, {
-          withLight: idx === 0 || idx === 3,
+          withLight: idx === 0,
           height: 2.65,
           tileKey: key,
           isOn: lightsOn,
@@ -769,14 +1264,20 @@ export function buildTileInstance(
       });
 
       waypoints.push(
-        { localPos: new THREE.Vector3(-1.4, 0.16, 1.5), activity: 'lantern' },
-        { localPos: new THREE.Vector3(1.5, 0.16, -1.4), activity: 'lantern' }
+        toWorldWaypoint(new THREE.Vector3(-1.4, 0.16, 1.5), 0, group.position, 'lantern'),
+        toWorldWaypoint(new THREE.Vector3(1.5, 0.16, -1.4), 0, group.position, 'lantern')
       );
       break;
     }
 
     case 'side_hall': {
-      addBaseSlab(contentGroup, mats, key, 'brick');
+      addSeamlessBaseSlab(contentGroup, mats, key, 'brick', neighbors);
+
+      // 依朝向自動連通前方與兩側鄰居
+      for (const dir of openDirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 2.6, style: 'marble', withCurbs: false });
+      }
+
       const hall = createImperialHall(mats, tex, {
         width: 4.5,
         depth: 2.9,
@@ -789,66 +1290,69 @@ export function buildTileInstance(
         lightsOn,
         withInteriorLight: true,
       });
-      hall.group.position.set(0, 0, -1.35);
-      contentGroup.add(hall.group);
+      hall.group.position.set(0, 0, -1.25);
+      rotatedGroup.add(hall.group);
       lanterns.push(...hall.lanterns);
       windowMats.push(...hall.windowMats);
 
-      const backWall = createPalaceWall(mats, TILE_SIZE - 0.2, 1.9);
-      backWall.position.set(0, 0, -4.5);
-      contentGroup.add(backWall);
+      // 只有殿背方向沒有已闢鄰居時才加背牆，避免擋路
+      const backDirByRot: Cardinal[] = ['north', 'west', 'south', 'east'];
+      if (!neighbors[backDirByRot[rotation]]) {
+        const backWall = createPalaceWall(mats, TILE_SIZE - 0.12, 1.85);
+        backWall.position.set(0, 0, -4.5);
+        rotatedGroup.add(backWall);
+      }
 
       const burner = createIncenseBurner(mats);
-      burner.group.position.set(-1.7, 0, 2.5);
-      contentGroup.add(burner.group);
-      pushLocalSmoke(burner.smokeLocalPos.clone().add(burner.group.position));
+      burner.group.position.set(-1.75, 0, 2.55);
+      rotatedGroup.add(burner.group);
+      pushRotatedSmoke(burner.smokeLocalPos.clone().add(burner.group.position));
 
-      const pine = createSnowPine(mats, { seed: seedBase + 31, scale: 0.85 });
-      pine.group.position.set(3.2, 0, 2.3);
-      contentGroup.add(pine.group);
+      const pine = createSnowPine(mats, { seed: seedBase + 31, scale: 0.88 });
+      pine.group.position.set(3.25, 0, 2.55);
+      rotatedGroup.add(pine.group);
       swayTargets.push(pine.sway);
 
       waypoints.push(
-        { localPos: new THREE.Vector3(0, 0, 2.6), activity: 'eaves' },
-        { localPos: new THREE.Vector3(1.4, 0, 3.2), activity: 'idle' }
+        toWorldWaypoint(new THREE.Vector3(0, 0, 2.65), rotRad, group.position, 'eaves'),
+        toWorldWaypoint(new THREE.Vector3(1.4, 0, 3.2), rotRad, group.position, 'idle')
       );
       break;
     }
 
     case 'bell_tower': {
-      addBaseSlab(contentGroup, mats, key, 'brick');
+      addSeamlessBaseSlab(contentGroup, mats, key, 'brick', neighbors);
+      for (const dir of openDirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 2.8, style: 'marble', withCurbs: false });
+      }
 
-      // 高台紅牆城墩（微縮角樓／鐘樓感）
       const baseH = 2.05;
       const bastion = new THREE.Mesh(new THREE.BoxGeometry(5.6, baseH, 5.6), mats.redWall);
       bastion.position.y = baseH * 0.5;
       bastion.castShadow = true;
       bastion.receiveShadow = true;
-      contentGroup.add(bastion);
+      rotatedGroup.add(bastion);
 
       const bastionRim = new THREE.Mesh(new THREE.BoxGeometry(5.95, 0.24, 5.95), mats.marble);
       bastionRim.position.y = baseH + 0.08;
       bastionRim.receiveShadow = true;
-      contentGroup.add(bastionRim);
+      rotatedGroup.add(bastionRim);
 
-      // 城墩四周漢白玉欄杆
       for (let i = 0; i < 4; i++) {
         const r = createMarbleRailing(mats, 5.4, 4);
         const a = (i * Math.PI) / 2;
         r.rotation.y = a;
         r.position.set(Math.sin(a) * 2.72, baseH + 0.2, Math.cos(a) * 2.72);
-        contentGroup.add(r);
+        rotatedGroup.add(r);
       }
 
-      // 拱形券門裝飾
       const arch = new THREE.Mesh(
         new THREE.BoxGeometry(1.4, 1.35, 0.25),
         new THREE.MeshStandardMaterial({ color: '#1b1112', roughness: 0.9 })
       );
       arch.position.set(0, 0.68, 2.76);
-      contentGroup.add(arch);
+      rotatedGroup.add(arch);
 
-      // 二層鐘亭朱柱（開放四面，露出中央古銅鐘）
       const levelY = baseH + 0.2;
       const colH = 2.15;
       for (const dx of [-1.65, 1.65]) {
@@ -856,32 +1360,29 @@ export function buildTileInstance(
           const col = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.125, colH, 8), mats.woodPillar);
           col.position.set(dx, levelY + colH * 0.5, dz);
           col.castShadow = true;
-          contentGroup.add(col);
+          rotatedGroup.add(col);
         }
       }
 
-      // 懸掛古銅鐘（可點擊敲響！）
       const bell = createHangingBell(mats);
       bell.group.position.set(0, levelY + colH - 0.15, 0);
-      contentGroup.add(bell.group);
+      rotatedGroup.add(bell.group);
       bellPivot = bell.bellPivot;
 
-      // 重簷四角攢尖琉璃頂
       const r1 = createPolygonRoof(mats, 4, 3.65, 1.1, 0.42, 'yellow', false);
       r1.rotation.y = Math.PI / 4;
       r1.position.y = levelY + colH - 0.04;
-      contentGroup.add(r1);
+      rotatedGroup.add(r1);
 
       const neck = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.72, 2.3), mats.eavePainting);
       neck.position.y = levelY + colH + 0.9;
-      contentGroup.add(neck);
+      rotatedGroup.add(neck);
 
       const r2 = createPolygonRoof(mats, 4, 2.85, 1.85, 0.38, 'yellow', true);
       r2.rotation.y = Math.PI / 4;
       r2.position.y = levelY + colH + 1.18;
-      contentGroup.add(r2);
+      rotatedGroup.add(r2);
 
-      // 鐘亭四角暖光宮燈
       const lCoords: Array<[number, number]> = [
         [-1.95, 1.95],
         [1.95, 1.95],
@@ -893,40 +1394,35 @@ export function buildTileInstance(
           scale: 0.85,
           withLight: i === 0,
           lightIntensity: 5.5,
-          lightDistance: 12,
           tileKey: key,
           isOn: lightsOn,
           phase: i * 1.1,
         });
         lan.group.position.set(lx, levelY + colH - 0.1, lz);
-        contentGroup.add(lan.group);
+        rotatedGroup.add(lan.group);
         lanterns.push(lan.anim);
       });
 
-      // 樓前雙松
+      const bellPool = createGroundGlowPool(tex, 3.2, '#ffa03c', lightsOn ? 0.38 : 0);
+      bellPool.position.y = levelY + 0.04;
+      rotatedGroup.add(bellPool);
+      lanterns[0].groundPool = bellPool;
+      lanterns[0].basePoolOpacity = 0.38;
+
       for (const dir of [-1, 1]) {
         const p = createSnowPine(mats, { seed: seedBase + dir * 4, scale: 0.78 });
-        p.group.position.set(dir * 3.55, 0, 3.45);
-        contentGroup.add(p.group);
+        p.group.position.set(dir * 3.6, 0, 3.55);
+        rotatedGroup.add(p.group);
         swayTargets.push(p.sway);
       }
 
       waypoints.push(
-        { localPos: new THREE.Vector3(0, 0, 3.75), activity: 'bell' },
-        { localPos: new THREE.Vector3(-3.6, 0, 0.5), activity: 'idle' }
+        toWorldWaypoint(new THREE.Vector3(0, 0, 3.75), rotRad, group.position, 'bell'),
+        toWorldWaypoint(new THREE.Vector3(-3.6, 0, 0.5), rotRad, group.position, 'idle')
       );
       break;
     }
   }
-
-  // 把局部 waypoint 轉回旋轉後的世界座標
-  const rotatedWaypoints = waypoints.map((wp) => ({
-    activity: wp.activity,
-    localPos: wp.localPos
-      .clone()
-      .applyAxisAngle(new THREE.Vector3(0, 1, 0), (rotation * Math.PI) / 2)
-      .add(group.position),
-  }));
 
   if (animateReveal) {
     contentGroup.position.y = -2.4;
@@ -935,6 +1431,7 @@ export function buildTileInstance(
 
   return {
     key,
+    neighborSig: neighbors.signature,
     record,
     group,
     contentGroup,
@@ -945,13 +1442,14 @@ export function buildTileInstance(
     koiList,
     smokeAnchors,
     bellPivot,
-    waypoints: rotatedWaypoints,
+    waypoints,
     revealProgress: animateReveal ? 0 : 1,
     dispose: () => {
       for (const wm of waterMats) wm.dispose();
       for (const m of windowMats) m.dispose();
       for (const l of lanterns) {
         if (l.glowSprite) l.glowSprite.material.dispose();
+        if (l.groundPool) (l.groundPool.material as THREE.Material).dispose();
         if (!windowMats.includes(l.bodyMat)) l.bodyMat.dispose();
       }
       group.traverse((obj) => {

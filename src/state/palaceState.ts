@@ -1,8 +1,10 @@
 import { GRID_RADIUS, MODULES } from '../data/modules';
 import type {
   ModuleId,
+  NeighborMask,
   PalaceSaveState,
   PalaceSettings,
+  QualityPreset,
   SelectedPlot,
   TileRecord,
   TileRotation,
@@ -10,10 +12,10 @@ import type {
 } from '../types/palace';
 
 export const SAVE_STORAGE_KEY = 'rumeng_palace_save_v1';
-export const SAVE_VERSION = 1;
-export const STARTING_CANDLES = 24; // 足夠開局立刻撥開 1–2 塊迷霧體驗拓城手感
+export const SAVE_VERSION = 2;
+export const STARTING_CANDLES = 24;
 export const DAILY_VISIT_BONUS = 12;
-export const MAX_OFFLINE_MINUTES = 480; // 離線最多累積 8 小時靜氣，零焦慮設計
+export const MAX_OFFLINE_MINUTES = 480; // 離線最多累積 8 小時靜氣
 export const REMODEL_DISCOUNT = 0.5; // 改建既有地塊享半價燭火
 
 export function tileKey(gx: number, gz: number): string {
@@ -32,6 +34,51 @@ export function getAllGridCoords(): Array<{ gx: number; gz: number; key: string 
     }
   }
   return result;
+}
+
+/** 計算指定地塊的四鄰已闢狀態與長廊相鄰狀態（供自動接路使用） */
+export function getNeighborMask(
+  tiles: Record<string, TileRecord>,
+  gx: number,
+  gz: number
+): NeighborMask {
+  const n = tiles[tileKey(gx, gz - 1)];
+  const s = tiles[tileKey(gx, gz + 1)];
+  const e = tiles[tileKey(gx + 1, gz)];
+  const w = tiles[tileKey(gx - 1, gz)];
+
+  const north = Boolean(n);
+  const south = Boolean(s);
+  const east = Boolean(e);
+  const west = Boolean(w);
+  const northCorridor = n?.moduleId === 'corridor';
+  const southCorridor = s?.moduleId === 'corridor';
+  const eastCorridor = e?.moduleId === 'corridor';
+  const westCorridor = w?.moduleId === 'corridor';
+
+  const signature = [
+    north ? 1 : 0,
+    south ? 1 : 0,
+    east ? 1 : 0,
+    west ? 1 : 0,
+    '-',
+    northCorridor ? 1 : 0,
+    southCorridor ? 1 : 0,
+    eastCorridor ? 1 : 0,
+    westCorridor ? 1 : 0,
+  ].join('');
+
+  return {
+    north,
+    south,
+    east,
+    west,
+    northCorridor,
+    southCorridor,
+    eastCorridor,
+    westCorridor,
+    signature,
+  };
 }
 
 export function getLocalDateString(nowMs = Date.now()): string {
@@ -56,6 +103,7 @@ export function createDefaultSettings(): PalaceSettings {
     syncRealTime: false,
     snow: 'light',
     quality: 'high',
+    bloom: true,
     showWhispers: true,
     sandboxMode: false,
     audio: {
@@ -289,7 +337,6 @@ export function applyOfflineProgress(
   const elapsedMs = Math.max(0, nowMs - state.lastSavedAt);
   const elapsedMinutes = Math.min(MAX_OFFLINE_MINUTES, elapsedMs / 60000);
   const rate = getCandleRatePerMin(state);
-  // 離線以 40% 舒緩速度累積，上限 8 小時
   const offlineCandles =
     elapsedMinutes >= 2 ? Math.floor(elapsedMinutes * rate * 0.4) : 0;
 
@@ -356,13 +403,15 @@ export function parseSaveJson(raw: string): PalaceSaveState | null {
       }
     }
 
-    // 確保中心初院一定存在
     if (!validTiles['0,0']) {
       validTiles['0,0'] = base.tiles['0,0'];
     }
 
-    const s = parsed.settings ?? base.settings;
+    const s = (parsed.settings ?? base.settings) as Partial<PalaceSettings>;
     const a = s.audio ?? base.settings.audio;
+    const quality: QualityPreset =
+      s.quality && ['ultra', 'high', 'soft'].includes(s.quality) ? s.quality : 'high';
+    const defaultBloom = quality !== 'soft';
 
     return {
       version: SAVE_VERSION,
@@ -390,10 +439,14 @@ export function parseSaveJson(raw: string): PalaceSaveState | null {
           : base.lastSavedAt,
       tiles: validTiles,
       settings: {
-        timeOfDay: ['night', 'dawn', 'day', 'dusk'].includes(s.timeOfDay) ? s.timeOfDay : 'night',
+        timeOfDay:
+          s.timeOfDay && ['night', 'dawn', 'day', 'dusk'].includes(s.timeOfDay)
+            ? s.timeOfDay
+            : 'night',
         syncRealTime: Boolean(s.syncRealTime),
-        snow: ['calm', 'light', 'heavy'].includes(s.snow) ? s.snow : 'light',
-        quality: ['ultra', 'high', 'soft'].includes(s.quality) ? s.quality : 'ultra',
+        snow: s.snow && ['calm', 'light', 'heavy'].includes(s.snow) ? s.snow : 'light',
+        quality,
+        bloom: typeof s.bloom === 'boolean' ? s.bloom : defaultBloom,
         showWhispers: typeof s.showWhispers === 'boolean' ? s.showWhispers : true,
         sandboxMode: Boolean(s.sandboxMode),
         audio: {

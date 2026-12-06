@@ -147,7 +147,9 @@ export function createSnowPine(
 
   const barkMat = new THREE.MeshStandardMaterial({ color: '#3b2b23', roughness: 0.92 });
   const needleMat = new THREE.MeshStandardMaterial({
-    color: '#1f4438',
+    color: '#2b5f4e',
+    emissive: new THREE.Color('#0c211a'),
+    emissiveIntensity: 0.25,
     roughness: 0.84,
     metalness: 0.02,
   });
@@ -298,8 +300,8 @@ export function createKoiFish(colorHex: string): THREE.Group {
   const bodyMat = new THREE.MeshStandardMaterial({
     color: colorHex,
     emissive: new THREE.Color(colorHex),
-    emissiveIntensity: 0.25,
-    roughness: 0.35,
+    emissiveIntensity: 0.65,
+    roughness: 0.28,
   });
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), bodyMat);
   body.scale.set(0.65, 0.55, 2.2);

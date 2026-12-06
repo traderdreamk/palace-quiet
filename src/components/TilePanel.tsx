@@ -36,7 +36,7 @@ export function TilePanel({
           </h3>
           <span>
             座標 ({plot.gx}, {plot.gz})
-            {plot.isUnlocked && !isCenter ? ' · 改建享半價燭火，旋轉免費' : ''}
+            {plot.isUnlocked && !isCenter ? ' · 改建半價，道路與長廊會自動接縫' : ' · 道路、長廊與拱橋將自動銜接鄰院'}
           </span>
         </div>
 

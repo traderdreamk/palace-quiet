@@ -276,11 +276,11 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
       b.fillRect(0, y, 512, 2.5);
     }
 
-    // 屋坡上半與簷緣的柔雪過渡
+    // 屋坡上半覆雪，下半充分露出黃／翡翠綠琉璃筒瓦光澤
     const snowCap = c.createLinearGradient(0, 0, 0, 512);
-    snowCap.addColorStop(0, 'rgba(235,244,252,0.78)');
-    snowCap.addColorStop(0.38, 'rgba(232,242,252,0.52)');
-    snowCap.addColorStop(0.72, 'rgba(228,238,248,0.12)');
+    snowCap.addColorStop(0, 'rgba(235,244,252,0.72)');
+    snowCap.addColorStop(0.32, 'rgba(232,242,252,0.34)');
+    snowCap.addColorStop(0.55, 'rgba(228,238,248,0.06)');
     snowCap.addColorStop(1, 'rgba(228,238,248,0.0)');
     c.fillStyle = snowCap;
     c.fillRect(0, 0, 512, 512);
@@ -291,8 +291,8 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
     };
   };
 
-  const yellow = makeRoofTile('#c69228', '#e8ba4c', '#6e4c10', 404);
-  const green = makeRoofTile('#2c6358', '#48887b', '#173731', 405);
+  const yellow = makeRoofTile('#d69c29', '#f5cb5c', '#7a520e', 404);
+  const green = makeRoofTile('#2c7a69', '#4fa893', '#154238', 405);
 
   // 5. 漢白玉（溫潤青白大理石紋）
   const marC = document.createElement('canvas');

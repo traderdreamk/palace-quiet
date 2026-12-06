@@ -6,7 +6,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { GRID_RADIUS, TILE_SIZE } from '../data/modules';
 import { ACTIVITY_WHISPERS, CLICK_WHISPERS, pickRandom } from '../data/whispers';
-import { buildSelectedPlot, getAllGridCoords, isPlotReachable } from '../state/palaceState';
+import { buildSelectedPlot, getAllGridCoords, getNeighborMask, isPlotReachable } from '../state/palaceState';
 import type {
   CameraMode,
   EngineCallbacks,
@@ -61,6 +61,8 @@ export class PalaceEngine {
   private readonly keyLight: THREE.DirectionalLight;
   private readonly fillLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
+  private readonly pointLightPool: THREE.PointLight[] = [];
+  private readonly lightAnchorTemp = new THREE.Vector3();
   private readonly celestialMesh: THREE.Mesh;
   private readonly celestialGlow: THREE.Sprite;
   private readonly distantWorld: THREE.Group;
@@ -127,6 +129,7 @@ export class PalaceEngine {
     this.quality = initialState.settings.quality;
     this.targetTimeOfDay = initialState.settings.timeOfDay;
     this.targetSnow = initialState.settings.snow;
+    this.useBloom = initialState.settings.bloom;
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
@@ -228,6 +231,14 @@ export class PalaceEngine {
     this.fillLight = new THREE.DirectionalLight(mood.fillColor, mood.fillIntensity);
     this.fillLight.position.set(20, 14, 24);
     this.scene.add(this.fillLight);
+
+    // 固定 3 盞動態實體點光源池（+ 小宮女 1 盞 = 全場恆定 4 盞，蓋滿 25 境也不掉幀！）
+    for (let i = 0; i < 3; i++) {
+      const pl = new THREE.PointLight('#ff9c3e', 0, 12.5, 1.55);
+      pl.position.set(0, -50, 0);
+      this.scene.add(pl);
+      this.pointLightPool.push(pl);
+    }
 
     // 無盡素雪雲海基底 + 遠處淡墨皇城角樓剪影
     this.distantWorld = this.buildDistantHorizon();
@@ -429,6 +440,7 @@ export class PalaceEngine {
       this.applySnowUniforms(this.targetSnow);
       this.maid.setSnowIntensity(this.targetSnow);
     }
+    this.useBloom = nextState.settings.bloom;
     if (this.quality !== nextState.settings.quality) {
       this.quality = nextState.settings.quality;
       this.applyQuality(this.quality);
@@ -524,21 +536,18 @@ export class PalaceEngine {
 
     if (preset === 'ultra') {
       shadowSize = 2048;
-      this.useBloom = true;
       this.snowNearPts.visible = true;
       this.snowFarPts.visible = true;
       this.snowNearPts.geometry.setDrawRange(0, 1100);
       this.snowFarPts.geometry.setDrawRange(0, 1600);
     } else if (preset === 'high') {
       shadowSize = 1536;
-      this.useBloom = true;
       this.snowNearPts.visible = true;
       this.snowFarPts.visible = true;
       this.snowNearPts.geometry.setDrawRange(0, 750);
       this.snowFarPts.geometry.setDrawRange(0, 1000);
     } else {
       shadowSize = 1024;
-      this.useBloom = false;
       this.snowNearPts.visible = true;
       this.snowFarPts.visible = false;
       this.snowNearPts.geometry.setDrawRange(0, 500);
@@ -596,23 +605,25 @@ export class PalaceEngine {
       }
     }
 
-    // 新增或更新地塊
+    // 新增或更新地塊（含四鄰自動接路重建）
     for (const [key, rec] of Object.entries(tiles)) {
       const existing = this.builtTiles.get(key);
-      const needsRebuild =
-        !existing ||
-        existing.record.moduleId !== rec.moduleId ||
-        existing.record.rotation !== rec.rotation;
+      const neighbors = getNeighborMask(tiles, rec.gx, rec.gz);
+      const isNewOrRemodel =
+        !existing || existing.record.moduleId !== rec.moduleId;
+      const isRotated = Boolean(existing && existing.record.rotation !== rec.rotation);
+      const isNeighborChanged = Boolean(existing && existing.neighborSig !== neighbors.signature);
 
-      if (needsRebuild) {
+      if (isNewOrRemodel || isRotated || isNeighborChanged) {
         if (existing) {
           this.tilesGroup.remove(existing.group);
           existing.dispose();
         }
-        const inst = buildTileInstance(rec, this.mats, this.tex, animateNew);
+        const shouldReveal = animateNew && isNewOrRemodel;
+        const inst = buildTileInstance(rec, neighbors, this.mats, this.tex, shouldReveal);
         this.tilesGroup.add(inst.group);
         this.builtTiles.set(key, inst);
-        if (animateNew) {
+        if (shouldReveal) {
           this.spawnBuildSparkles(new THREE.Vector3(rec.gx * TILE_SIZE, 0.8, rec.gz * TILE_SIZE));
         }
       } else if (existing.record.lightsOn !== rec.lightsOn) {
@@ -998,13 +1009,15 @@ export class PalaceEngine {
         lan.pivot.rotation.x = Math.cos(this.elapsed * 1.15 + lan.phase) * 0.03 * windPower;
 
         const flicker = 0.93 + Math.sin(this.elapsed * 4.8 + lan.phase) * 0.05 + Math.sin(this.elapsed * 9.7 + lan.phase * 2) * 0.02;
-        const activeScale = lan.isOn ? this.currentLanternScale * flicker : 0;
-        if (lan.light) {
-          lan.light.intensity = lan.baseLightIntensity * activeScale;
-        }
         if (lan.glowSprite) {
           (lan.glowSprite.material as THREE.SpriteMaterial).opacity = lan.isOn
-            ? Math.min(0.75, 0.48 * this.currentLanternScale * flicker)
+            ? Math.min(0.8, 0.52 * this.currentLanternScale * flicker)
+            : 0;
+        }
+        if (lan.groundPool) {
+          const baseOp = lan.basePoolOpacity ?? 0.32;
+          (lan.groundPool.material as THREE.MeshBasicMaterial).opacity = lan.isOn
+            ? Math.min(0.62, baseOp * this.currentLanternScale * flicker)
             : 0;
         }
         if (!inst.windowMats.includes(lan.bodyMat)) {
@@ -1029,7 +1042,8 @@ export class PalaceEngine {
 
       for (const waterMat of inst.waterMats) {
         waterMat.uniforms.uTime.value = this.elapsed;
-        waterMat.uniforms.uLanternGlow.value = inst.record.lightsOn ? this.currentLanternScale : 0.1;
+        waterMat.uniforms.uLanternGlow.value = inst.record.lightsOn ? this.currentLanternScale : 0.12;
+        (waterMat.uniforms.uSkyTint.value as THREE.Color).lerp(mood.skyHorizon, lerpRate);
       }
 
       for (const koi of inst.koiList) {
@@ -1052,6 +1066,39 @@ export class PalaceEngine {
         for (const anchor of inst.smokeAnchors) {
           if (Math.random() > 0.25) this.spawnIncensePuff(anchor, false);
         }
+      }
+    }
+
+    // 3.5 動態光源池：挑選最靠近鏡頭焦點的 3 盞亮燈掛載實體 PointLight
+    const candidates: Array<{ x: number; y: number; z: number; intensity: number; distSq: number }> = [];
+    const focus = this.controls.target;
+    for (const inst of this.builtTiles.values()) {
+      if (!inst.record.lightsOn) continue;
+      for (const lan of inst.lanterns) {
+        if (!lan.lightAnchor || !lan.isOn) continue;
+        lan.lightAnchor.getWorldPosition(this.lightAnchorTemp);
+        const dx = this.lightAnchorTemp.x - focus.x;
+        const dz = this.lightAnchorTemp.z - focus.z;
+        const distSq = dx * dx + dz * dz;
+        const flicker = 0.94 + Math.sin(this.elapsed * 4.8 + lan.phase) * 0.06;
+        candidates.push({
+          x: this.lightAnchorTemp.x,
+          y: this.lightAnchorTemp.y,
+          z: this.lightAnchorTemp.z,
+          intensity: lan.baseLightIntensity * this.currentLanternScale * flicker,
+          distSq,
+        });
+      }
+    }
+    candidates.sort((a, b) => a.distSq - b.distSq);
+    for (let i = 0; i < this.pointLightPool.length; i++) {
+      const pl = this.pointLightPool[i];
+      const c = candidates[i];
+      if (c) {
+        pl.position.set(c.x, c.y, c.z);
+        pl.intensity = THREE.MathUtils.lerp(pl.intensity, c.intensity, Math.min(1, dt * 8));
+      } else {
+        pl.intensity = THREE.MathUtils.lerp(pl.intensity, 0, Math.min(1, dt * 8));
       }
     }
 

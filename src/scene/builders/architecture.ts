@@ -3,13 +3,16 @@ import type { TextureLibrary } from '../textures';
 
 export interface AnimatedLantern {
   pivot: THREE.Object3D;
-  light?: THREE.PointLight;
+  lightAnchor?: THREE.Object3D;
   bodyMat: THREE.MeshStandardMaterial;
   glowSprite?: THREE.Sprite;
+  groundPool?: THREE.Mesh;
+  basePoolOpacity?: number;
   phase: number;
   baseLightIntensity: number;
   baseEmissive: number;
   isOn: boolean;
+  priorityLight?: boolean;
 }
 
 export interface MaterialLibrary {
@@ -299,19 +302,19 @@ export function createCurvedImperialRoof(
   soffit.receiveShadow = true;
   group.add(soffit);
 
-  // 柔厚屋頂積雪覆層（略高於瓦面並保留簷口琉璃瓦金邊外露）
+  // 柔厚屋頂積雪覆層（收斂於屋坡中上半部，讓簷口黃／翡翠綠琉璃瓦清楚閃耀）
   if (snowCap) {
     const snowGeom = buildCurvedRoofGeometry(
-      width * 0.955,
-      depth * 0.955,
-      ridgeWidth * 0.98,
-      height + 0.075,
-      flare * 0.92,
-      14,
-      9
+      width * 0.78,
+      depth * 0.74,
+      ridgeWidth * 0.96,
+      height * 0.82,
+      flare * 0.28,
+      12,
+      7
     );
     const snowMesh = new THREE.Mesh(snowGeom, mats.snowRoof);
-    snowMesh.position.y = 0.055;
+    snowMesh.position.y = height * 0.24 + 0.03;
     snowMesh.receiveShadow = true;
     group.add(snowMesh);
   }
@@ -454,10 +457,10 @@ export function createPolygonRoof(
   tileMesh.receiveShadow = true;
   group.add(tileMesh);
 
-  // 屋面薄雪層
+  // 屋面上半柔雪層（保留下簷琉璃金邊與筒瓦層次）
   const snowMesh = new THREE.Mesh(geom, mats.snowRoof);
-  snowMesh.scale.set(0.96, 1.01, 0.96);
-  snowMesh.position.y = 0.07;
+  snowMesh.scale.set(0.74, 0.76, 0.74);
+  snowMesh.position.y = height * 0.28 + 0.04;
   snowMesh.receiveShadow = true;
   group.add(snowMesh);
 
@@ -492,6 +495,28 @@ export function createPolygonRoof(
   }
 
   return group;
+}
+
+/** 零效能負擔的地面暖光暈貼花（讓雪磚呈現插畫般溫潤的橘紅燈影） */
+export function createGroundGlowPool(
+  tex: TextureLibrary,
+  radius: number,
+  colorHex = '#ff9a38',
+  opacity = 0.34
+): THREE.Mesh {
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex.softGlowMap,
+    color: colorHex,
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  return mesh;
 }
 
 /** 懸掛式八角宮燈（帶實體擺動軸、發光絲綢、金色流蘇與選擇性點光源） */
@@ -566,11 +591,11 @@ export function createPalaceLantern(
   glowSprite.position.y = -0.41;
   pivot.add(glowSprite);
 
-  let light: THREE.PointLight | undefined;
-  if (withLight) {
-    light = new THREE.PointLight('#ff9a3c', isOn ? lightIntensity : 0, lightDistance, 1.75);
-    light.position.y = -0.42;
-    pivot.add(light);
+  void lightDistance;
+  const lightAnchor = withLight ? new THREE.Object3D() : undefined;
+  if (lightAnchor) {
+    lightAnchor.position.y = -0.45;
+    pivot.add(lightAnchor);
   }
 
   group.scale.setScalar(scale);
@@ -579,13 +604,14 @@ export function createPalaceLantern(
     group,
     anim: {
       pivot,
-      light,
+      lightAnchor,
       bodyMat,
       glowSprite,
       phase,
       baseLightIntensity: lightIntensity,
       baseEmissive: 2.1,
       isOn,
+      priorityLight: withLight,
     },
   };
 }
@@ -635,6 +661,12 @@ export function createPoleLantern(
   });
   lan.group.position.set(0.46, height + 0.06, 0);
   group.add(lan.group);
+
+  const pool = createGroundGlowPool(tex, 2.35, '#ff9836', isOn ? 0.34 : 0);
+  pool.position.set(0.35, 0.06, 0);
+  group.add(pool);
+  lan.anim.groundPool = pool;
+  lan.anim.basePoolOpacity = 0.34;
 
   return { group, anim: lan.anim };
 }
@@ -698,23 +730,24 @@ export function createStoneLantern(
   glowSprite.scale.set(1.25, 1.25, 1);
   pivot.add(glowSprite);
 
-  let light: THREE.PointLight | undefined;
-  if (withLight) {
-    light = new THREE.PointLight('#ffa044', isOn ? 2.1 : 0, 6.2, 1.8);
-    pivot.add(light);
-  }
+  const pool = createGroundGlowPool(tex, 1.85, '#ff9f42', isOn ? 0.28 : 0);
+  pool.position.y = 0.058;
+  group.add(pool);
 
   return {
     group,
     anim: {
       pivot: new THREE.Object3D(), // 石燈籠不擺動
-      light,
+      lightAnchor: withLight ? pivot : undefined,
       bodyMat,
       glowSprite,
+      groundPool: pool,
+      basePoolOpacity: 0.28,
       phase: Math.random() * 6.28,
-      baseLightIntensity: 2.1,
-      baseEmissive: 1.85,
+      baseLightIntensity: 2.6,
+      baseEmissive: 1.95,
       isOn,
+      priorityLight: withLight,
     },
   };
 }
@@ -1138,19 +1171,27 @@ export function createImperialHall(
     lanterns.push(lan.anim);
   }
 
-  // 門前窗光暖暈（讓雪地階梯染上柔和金橘色）
+  // 門前窗光暖暈（地面暖橘光池貼花 + 動態實體光源錨點）
   if (withInteriorLight) {
-    const porchLight = new THREE.PointLight('#ff9d42', lightsOn ? 4.2 : 0, 9.5, 1.65);
-    porchLight.position.set(0, platTotal + 1.15, colZ + 0.85);
-    group.add(porchLight);
+    const anchor = new THREE.Object3D();
+    anchor.position.set(0, platTotal + 1.25, colZ + 1.05);
+    group.add(anchor);
+
+    const porchPool = createGroundGlowPool(tex, width * 0.62, '#ff9a38', lightsOn ? 0.42 : 0);
+    porchPool.position.set(0, 0.062, colZ + 1.45);
+    group.add(porchPool);
+
     lanterns.push({
       pivot: new THREE.Object3D(),
-      light: porchLight,
+      lightAnchor: anchor,
       bodyMat: winMat,
+      groundPool: porchPool,
+      basePoolOpacity: 0.42,
       phase: 0.4,
-      baseLightIntensity: 4.2,
-      baseEmissive: 1.45,
+      baseLightIntensity: 5.4,
+      baseEmissive: 1.5,
       isOn: lightsOn,
+      priorityLight: true,
     });
   }
 

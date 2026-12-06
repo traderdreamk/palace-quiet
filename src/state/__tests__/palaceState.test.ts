@@ -6,6 +6,7 @@ import {
   createInitialState,
   DAILY_VISIT_BONUS,
   getCandleRatePerMin,
+  getNeighborMask,
   getUnlockedCount,
   isPlotReachable,
   parseSaveJson,
@@ -20,6 +21,7 @@ describe('palaceState core rules', () => {
     expect(getUnlockedCount(s)).toBe(1);
     expect(s.tiles['0,0']?.moduleId).toBe('main_courtyard');
     expect(s.candles).toBe(STARTING_CANDLES);
+    expect(s.settings.bloom).toBe(true);
   });
 
   it('only allows building on orthogonal adjacent plots', () => {
@@ -32,6 +34,23 @@ describe('palaceState core rules', () => {
     expect(isPlotReachable(s.tiles, 3, 0)).toBe(false);
   });
 
+  it('computes accurate 4-neighbor auto-tiling masks and corridor flags', () => {
+    let s = { ...createInitialState(), candles: 200 };
+    s = applyBuildModule(s, 0, 1, 'corridor').state;
+    s = applyBuildModule(s, 1, 1, 'corridor').state;
+    s = applyBuildModule(s, -1, 1, 'lotus_pond').state;
+
+    const mask = getNeighborMask(s.tiles, 0, 1);
+    expect(mask.north).toBe(true); // main_courtyard at (0,0)
+    expect(mask.south).toBe(false);
+    expect(mask.east).toBe(true);
+    expect(mask.west).toBe(true);
+    expect(mask.northCorridor).toBe(false);
+    expect(mask.eastCorridor).toBe(true);
+    expect(mask.westCorridor).toBe(false);
+    expect(mask.signature).toBe('1011-0010');
+  });
+
   it('deducts candles when clearing mist and expands adjacency frontier', () => {
     const base = createInitialState(1_700_000_000_000);
     const res = applyBuildModule(base, 1, 0, 'plum_garden', 1);
@@ -40,7 +59,6 @@ describe('palaceState core rules', () => {
     expect(res.cost).toBe(12);
     expect(res.state.candles).toBe(STARTING_CANDLES - 12);
     expect(res.state.tiles['1,0']?.rotation).toBe(1);
-    // (1,1) 與 (2,0) 現在應成為可拓荒邊界
     expect(isPlotReachable(res.state.tiles, 1, 1)).toBe(true);
     expect(isPlotReachable(res.state.tiles, 2, 0)).toBe(true);
   });
@@ -52,7 +70,7 @@ describe('palaceState core rules', () => {
     const remodelCheck = canBuildModule(built, 0, 1, 'plum_garden');
     expect(remodelCheck.ok).toBe(true);
     expect(remodelCheck.isRemodel).toBe(true);
-    expect(remodelCheck.cost).toBe(6); // 12 * 0.5
+    expect(remodelCheck.cost).toBe(6);
   });
 
   it('enforces unlocked count gate for landmarks unless sandboxMode is active', () => {
@@ -77,7 +95,7 @@ describe('palaceState core rules', () => {
 
   it('caps offline candle progress and awards daily bonus on new day', () => {
     const day1 = new Date('2026-12-05T10:00:00+08:00').getTime();
-    const day2 = new Date('2026-12-06T22:00:00+08:00').getTime(); // 36h later -> capped at 8h
+    const day2 = new Date('2026-12-06T22:00:00+08:00').getTime();
     const base = createInitialState(day1);
     const rate = getCandleRatePerMin(base);
     const res = applyOfflineProgress(base, day2);
@@ -86,21 +104,33 @@ describe('palaceState core rules', () => {
     expect(res.state.daysVisited).toBe(2);
   });
 
-  it('recovers gracefully from malformed or partial save JSON', () => {
+  it('migrates v0.1.x saves cleanly without bloom field and ignores out-of-bounds tiles', () => {
     expect(parseSaveJson('not-json')).toBeNull();
-    const restored = parseSaveJson(
+    const restoredSoft = parseSaveJson(
       JSON.stringify({
+        version: 1,
         palaceName: '入夢',
         candles: 50,
+        settings: { quality: 'soft', timeOfDay: 'night', snow: 'heavy' },
         tiles: {
           '1,0': { gx: 1, gz: 0, moduleId: 'plum_garden', rotation: 2, lightsOn: false },
           '9,9': { gx: 9, gz: 9, moduleId: 'plum_garden', rotation: 0 },
         },
       })
     );
-    expect(restored).not.toBeNull();
-    expect(restored?.tiles['0,0']?.moduleId).toBe('main_courtyard');
-    expect(restored?.tiles['1,0']?.lightsOn).toBe(false);
-    expect(restored?.tiles['9,9']).toBeUndefined();
+    expect(restoredSoft).not.toBeNull();
+    expect(restoredSoft?.tiles['0,0']?.moduleId).toBe('main_courtyard');
+    expect(restoredSoft?.tiles['1,0']?.lightsOn).toBe(false);
+    expect(restoredSoft?.tiles['9,9']).toBeUndefined();
+    expect(restoredSoft?.settings.bloom).toBe(false);
+
+    const restoredHigh = parseSaveJson(
+      JSON.stringify({
+        version: 1,
+        settings: { quality: 'high' },
+        tiles: {},
+      })
+    );
+    expect(restoredHigh?.settings.bloom).toBe(true);
   });
 });

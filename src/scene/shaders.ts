@@ -49,16 +49,13 @@ export function createSkyMaterial(): THREE.ShaderMaterial {
         vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.28, h));
         col = mix(col, uTopColor, smoothstep(0.22, 0.85, h));
 
-        // 淡墨高空薄雲
         if (d.y > 0.02) {
-          vec2 cloudUv = d.xz / (d.y + 0.35) * 1.4 + vec2(uTime * 0.008, uTime * 0.003);
-          float c1 = noise(cloudUv * 2.1);
-          float c2 = noise(cloudUv * 4.5 - vec2(uTime * 0.004, 0.0));
-          float cloud = smoothstep(0.48, 0.84, c1 * 0.65 + c2 * 0.35) * smoothstep(0.02, 0.22, d.y) * (1.0 - smoothstep(0.55, 0.92, d.y));
-          col = mix(col, uHorizonColor * 1.28 + vec3(0.05), cloud * 0.28);
+          vec2 cloudUv = d.xz / (d.y + 0.35) * 1.3 + vec2(uTime * 0.008, uTime * 0.003);
+          float c1 = noise(cloudUv * 2.0);
+          float cloud = smoothstep(0.48, 0.85, c1) * smoothstep(0.02, 0.22, d.y) * (1.0 - smoothstep(0.55, 0.92, d.y));
+          col = mix(col, uHorizonColor * 1.28 + vec3(0.04), cloud * 0.24);
         }
 
-        // 夜空微星
         if (uStarIntensity > 0.01 && d.y > 0.08) {
           vec2 starGrid = floor(d.xz / (d.y + 0.15) * 85.0);
           float rnd = hash(starGrid);
@@ -75,28 +72,37 @@ export function createSkyMaterial(): THREE.ShaderMaterial {
   });
 }
 
-/** 冰鑑金水池：半結薄冰的翡翠水池＋暖橘燈影粼粼波紋 */
+/** 冰鑑金水池：線性色彩校準的翡翠水色＋手繪感波紋白絲＋薄冰霜邊＋碎金燈影倒影 */
 export function createWaterMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
+    depthWrite: false,
     uniforms: {
       uTime: { value: 0 },
-      uDeepColor: { value: new THREE.Color('#0c2f3b') },
-      uShallowColor: { value: new THREE.Color('#1d5e69') },
-      uIceColor: { value: new THREE.Color('#c8dff0') },
+      uDeepColor: { value: new THREE.Color('#0c4f63') },
+      uShallowColor: { value: new THREE.Color('#2794a3') },
+      uSkyTint: { value: new THREE.Color('#4a86a8') },
+      uIceColor: { value: new THREE.Color('#cfe6f7') },
       uLanternGlow: { value: 1.0 },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
       varying vec2 vUv;
-      varying vec3 vWorldPos;
+      varying vec3 vNormalDir;
+      varying vec3 vViewDir;
       void main() {
         vUv = uv;
         vec3 pos = position;
-        float w = sin(pos.x * 1.9 + uTime * 1.4) * cos(pos.y * 2.1 - uTime * 1.1) * 0.022;
-        pos.z += w;
+        float w1 = sin(pos.x * 1.7 + uTime * 1.35) * cos(pos.y * 1.9 - uTime * 1.05);
+        float w2 = sin((pos.x + pos.y) * 2.8 - uTime * 1.7) * 0.45;
+        pos.z += (w1 + w2) * 0.02;
         vec4 wp = modelMatrix * vec4(pos, 1.0);
-        vWorldPos = wp.xyz;
+        vNormalDir = normalize(vec3(
+          -cos(pos.x * 1.7 + uTime * 1.35) * 0.08,
+          1.0,
+          sin(pos.y * 1.9 - uTime * 1.05) * 0.08
+        ));
+        vViewDir = normalize(cameraPosition - wp.xyz);
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -104,10 +110,12 @@ export function createWaterMaterial(): THREE.ShaderMaterial {
       uniform float uTime;
       uniform vec3 uDeepColor;
       uniform vec3 uShallowColor;
+      uniform vec3 uSkyTint;
       uniform vec3 uIceColor;
       uniform float uLanternGlow;
       varying vec2 vUv;
-      varying vec3 vWorldPos;
+      varying vec3 vNormalDir;
+      varying vec3 vViewDir;
 
       float hash(vec2 p) {
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -128,34 +136,52 @@ export function createWaterMaterial(): THREE.ShaderMaterial {
         vec2 centered = (vUv - 0.5) * 2.0;
         float edgeDist = max(abs(centered.x), abs(centered.y));
 
-        // 雙層水波
-        float n1 = noise(vUv * 10.0 + vec2(uTime * 0.25, -uTime * 0.18));
-        float n2 = noise(vUv * 19.0 - vec2(uTime * 0.32, uTime * 0.24));
-        float ripple = (n1 * 0.6 + n2 * 0.4);
+        // 雙層流暢水波與手繪感碧紋
+        float n1 = noise(vUv * 8.5 + vec2(uTime * 0.22, -uTime * 0.16));
+        float n2 = noise(vUv * 17.5 - vec2(uTime * 0.3, uTime * 0.21));
+        float ripple = n1 * 0.58 + n2 * 0.42;
 
-        vec3 col = mix(uDeepColor, uShallowColor, smoothstep(0.25, 0.85, ripple));
+        // 提升線性亮度，避免 ACESFilmic 壓黑
+        vec3 deepLin = uDeepColor * 2.4 + vec3(0.02, 0.09, 0.12);
+        vec3 shallowLin = uShallowColor * 2.1 + vec3(0.04, 0.18, 0.22);
+        vec3 col = mix(deepLin, shallowLin, smoothstep(0.22, 0.78, ripple));
 
-        // 池水高光細絲
-        float foam = smoothstep(0.74, 0.86, ripple);
-        col += vec3(0.45, 0.72, 0.78) * foam * 0.22;
+        // 菲涅爾天光反照
+        float fresnel = pow(1.0 - clamp(dot(normalize(vNormalDir), normalize(vViewDir)), 0.0, 1.0), 2.4);
+        col = mix(col, uSkyTint * 1.45, fresnel * 0.38);
 
-        // 岸邊與角落薄冰霜花
-        float iceNoise = noise(vUv * 6.5 + 3.1);
-        float iceMask = smoothstep(0.72, 0.96, edgeDist + iceNoise * 0.22);
-        col = mix(col, uIceColor, iceMask * 0.66);
+        // 風格化亮水紋細絲（呼應手繪微縮插畫水光）
+        float streakWave = sin(vUv.x * 26.0 + n1 * 4.5 + uTime * 1.4) * cos(vUv.y * 14.0 - uTime * 0.9);
+        float streak = smoothstep(0.68, 0.92, ripple * 0.72 + streakWave * 0.35);
+        col += vec3(0.32, 0.68, 0.75) * streak * 0.42;
 
-        // 暖橘燈籠倒影碎金
-        float distLamp1 = length(vUv - vec2(0.25, 0.28));
-        float distLamp2 = length(vUv - vec2(0.75, 0.72));
-        float distBridge = length(vUv - vec2(0.5, 0.5));
-        float shimmer = 0.65 + 0.35 * sin(vUv.y * 42.0 + uTime * 3.1 + n1 * 5.0);
-        float lampRef =
-          exp(-distLamp1 * 5.5) * shimmer +
-          exp(-distLamp2 * 5.5) * shimmer +
-          exp(-distBridge * 4.5) * 0.45 * shimmer;
-        col += vec3(1.15, 0.62, 0.2) * lampRef * uLanternGlow * (1.0 - iceMask * 0.6) * 0.75;
+        // 岸邊與四角晶瑩薄冰霜緣
+        float iceNoise = noise(vUv * 6.0 + 2.7);
+        float iceMask = smoothstep(0.76, 0.98, edgeDist + iceNoise * 0.2);
+        float iceRim = smoothstep(0.71, 0.77, edgeDist + iceNoise * 0.2) * (1.0 - iceMask);
+        col = mix(col, uIceColor * 1.25, iceMask * 0.58);
+        col += vec3(0.65, 0.86, 0.98) * iceRim * 0.38;
 
-        float alpha = mix(0.76, 0.92, iceMask);
+        // 璀璨暖橘燈影倒影（隨水波橫向碎裂晃動）
+        float waveWarp = (n1 - 0.5) * 0.12 + sin(vUv.y * 46.0 + uTime * 3.4) * 0.022;
+        vec2 uvL1 = vec2((vUv.x - 0.20 + waveWarp) * 1.4, (vUv.y - 0.22) * 0.82);
+        vec2 uvL2 = vec2((vUv.x - 0.80 + waveWarp) * 1.4, (vUv.y - 0.78) * 0.82);
+        vec2 uvL3 = vec2((vUv.x - 0.22 + waveWarp) * 1.2, (vUv.y - 0.78) * 1.1);
+        vec2 uvCenter = vec2((vUv.x - 0.5 + waveWarp) * 1.1, (vUv.y - 0.5) * 1.1);
+
+        float rib = 0.52 + 0.48 * sin(vUv.y * 54.0 + uTime * 3.6 + n2 * 5.0);
+        float spark = smoothstep(0.55, 0.95, rib);
+        float refSum =
+          exp(-length(uvL1) * 4.2) * (0.45 + 0.85 * spark) +
+          exp(-length(uvL2) * 4.4) * (0.45 + 0.85 * spark) +
+          exp(-length(uvL3) * 5.2) * (0.3 + 0.5 * spark) +
+          exp(-length(uvCenter) * 3.8) * 0.32 * rib;
+
+        vec3 warmRef = mix(vec3(1.15, 0.48, 0.12), vec3(1.55, 0.92, 0.34), spark);
+        col += warmRef * refSum * clamp(uLanternGlow, 0.12, 1.5) * (1.0 - iceMask * 0.55) * 0.85;
+
+        // 適度透明讓池底橘白錦鯉清晰可見
+        float alpha = mix(0.68, 0.88, iceMask);
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -196,13 +222,12 @@ export function createSnowMaterial(snowTex: THREE.Texture): THREE.ShaderMaterial
         p.x = mod(p.x + uTime * uWind.x * aSpeed + sin(uTime * 0.9 + aPhase) * 0.9 + uBoxSize.x * 0.5, uBoxSize.x) - uBoxSize.x * 0.5;
         p.z = mod(p.z + uTime * uWind.y * aSpeed + cos(uTime * 0.75 + aPhase * 1.3) * 0.9 + uBoxSize.z * 0.5, uBoxSize.z) - uBoxSize.z * 0.5;
 
-        // 頂部與貼地柔化淡出
         float fadeTop = smoothstep(uBoxSize.y, uBoxSize.y - 4.0, p.y);
         float fadeBot = smoothstep(0.0, 1.4, p.y);
         vAlpha = fadeTop * fadeBot * (0.55 + 0.45 * sin(uTime * 1.2 + aPhase));
 
         vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-        gl_PointSize = clamp((aScale * uPixelRatio * 230.0) / max(1.0, -mvPosition.z), 1.5, 22.0);
+        gl_PointSize = clamp((aScale * uPixelRatio * 220.0) / max(1.0, -mvPosition.z), 1.5, 20.0);
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
@@ -221,7 +246,7 @@ export function createSnowMaterial(snowTex: THREE.Texture): THREE.ShaderMaterial
   });
 }
 
-/** 未解鎖地塊的水墨雲霧面紗 */
+/** 未解鎖地塊的水墨雲霧面紗（纖細古金絲邊） */
 export function createMistTileMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -230,7 +255,7 @@ export function createMistTileMaterial(): THREE.ShaderMaterial {
       uTime: { value: 0 },
       uSeed: { value: 0 },
       uMistColor: { value: new THREE.Color('#273a56') },
-      uHighlightColor: { value: new THREE.Color('#f0b65a') },
+      uHighlightColor: { value: new THREE.Color('#f0c26b') },
       uReachable: { value: 0 },
       uHover: { value: 0 },
       uSelected: { value: 0 },
@@ -242,7 +267,7 @@ export function createMistTileMaterial(): THREE.ShaderMaterial {
       void main() {
         vUv = uv;
         vec3 pos = position;
-        pos.z += sin(pos.x * 0.55 + uTime * 0.6 + uSeed) * 0.14 + cos(pos.y * 0.55 - uTime * 0.45 + uSeed) * 0.14;
+        pos.z += sin(pos.x * 0.55 + uTime * 0.55 + uSeed) * 0.12 + cos(pos.y * 0.55 - uTime * 0.42 + uSeed) * 0.12;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
       }
     `,
@@ -278,13 +303,11 @@ export function createMistTileMaterial(): THREE.ShaderMaterial {
         vec2 p = vUv * 2.8 + vec2(uTime * 0.038 + uSeed, -uTime * 0.025 + uSeed * 0.5);
         float n = noise(p);
 
-        // 可拓荒邊界的纖細古金絲線（平時低調含蓄，滑鼠懸停時溫柔亮起）
         float border = smoothstep(0.935, 0.955, boxDist) * (1.0 - smoothstep(0.962, 0.982, boxDist));
         float cornerMask = smoothstep(0.55, 0.88, min(abs(c.x), abs(c.y))) * 0.6 + 0.4;
         float pulse = 0.72 + 0.28 * sin(uTime * 1.6 + uSeed);
         float borderGlow = border * cornerMask * uReachable * (0.18 * pulse + uHover * 0.62 + uSelected * 0.8);
 
-        // 中心極淡的雲印光點（懸停時較明顯）
         float centerDot = (1.0 - smoothstep(0.0, 0.16, length(c))) * uReachable * (0.06 * pulse + uHover * 0.3 + uSelected * 0.4);
 
         vec3 col = mix(uMistColor * 0.82, uMistColor * 1.28 + vec3(0.05), n);

@@ -140,6 +140,14 @@ export function AtmosphereDrawer({
             </button>
           ))}
         </div>
+        <label className="toggle-row" title="關閉後保留宮燈自帶柔光暈，可大幅提升 4K 幀率">
+          <span>宮燈後處理光暈（Bloom）</span>
+          <input
+            type="checkbox"
+            checked={settings.bloom}
+            onChange={(e) => onUpdateSettings({ bloom: e.target.checked })}
+          />
+        </label>
         <label className="toggle-row">
           <span>顯示小宮女輕聲呢喃</span>
           <input

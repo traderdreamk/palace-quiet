@@ -160,6 +160,7 @@ export default function App() {
     state.settings.timeOfDay,
     state.settings.snow,
     state.settings.quality,
+    state.settings.bloom,
   ]);
 
   // 僅在音效或雪勢變動時更新 Web Audio

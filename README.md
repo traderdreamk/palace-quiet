@@ -4,7 +4,7 @@
 
 **《入夢》**是一款非營利、零伺服器成本的個人 3D 療癒微縮皇城網頁專案，專為高解析度桌機螢幕（4K / 高幀率）調校光影。開局從雪夜裡的一方偏院「聽雪偏院」與一位提燈小宮女開始，透過掛網與每日靜氣累積「燭火」，慢慢撥開四周的水墨雲霧，把獨處的小院拓展成一座屬於自己的古典皇城。
 
-## v0.1.0 創始雪夜版特色
+## v0.2.0 連城水光版特色
 
 - **純古典皇城美學**：紅牆朱柱、黃／綠琉璃飛簷積雪屋頂、青綠泥金彩畫額枋、漢白玉台基與雕花茜紗暖光窗。
 - **桌機 4K 渲染管線**：Three.js + ACES Filmic 色調映射 + `UnrealBloomPass` 柔和宮燈光暈、最高 4096×4096 柔和陰影、雙層 GPU 飄雪著色器與自訂水墨迷霧／半結冰金水池水面著色器。
@@ -19,7 +19,7 @@
 1. 在 GitHub Desktop 建立新專案（例如 `rumeng`），按 `Publish repository` 時**取消勾選** `Keep this code private`（設為 Public）。
 2. 將本版本 `.zip` 按右鍵「**全部解壓縮**」。
 3. 在 GitHub Desktop 點 **`Show in Explorer`** 開啟本機專案資料夾，把解壓後的**全部檔案與子資料夾**（包含 `.github`、`docs`、`public`、`src`）複製貼入並覆蓋。
-4. 回到 GitHub Desktop，於左下角 `Summary` 填入版本號（如 `v0.1.0`），依序按 **`Commit to main`** → **`Push origin`**。
+4. 回到 GitHub Desktop，於左下角 `Summary` 填入版本號（如 `v0.2.0`），依序按 **`Commit to main`** → **`Push origin`**。
 5. 首次上線時，前往 GitHub 網頁版專案的 **Settings → Pages**，將 **Source** 改為 **`GitHub Actions`**；等待 Actions 亮綠燈即可開啟專屬網址遊玩（後續每次 Push 皆全自動更新）。
 
 ## 快捷鍵
