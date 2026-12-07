@@ -1,4 +1,4 @@
-import type { AudioSettings, SnowIntensity } from '../types/palace';
+import type { AudioSettings, Season, SnowIntensity } from '../types/palace';
 
 // 傳統五聲羽調式（D 羽調：D, F, G, A, C）— 清冷而溫潤的冬夜宮廷音色
 const GUQIN_FREQS = [146.83, 174.61, 196.0, 220.0, 261.63, 293.66, 349.23, 392.0, 440.0, 523.25, 587.33];
@@ -17,6 +17,8 @@ export class PalaceSoundscape {
 
   private settings: AudioSettings;
   private snowIntensity: SnowIntensity = 'light';
+  private season: Season = 'winter';
+  private snowFilterNode: BiquadFilterNode | null = null;
   private started = false;
   private guqinTimer: number | null = null;
   private chimeTimer: number | null = null;
@@ -136,6 +138,7 @@ export class PalaceSoundscape {
     snowFilter.type = 'bandpass';
     snowFilter.frequency.value = 3400;
     snowFilter.Q.value = 0.7;
+    this.snowFilterNode = snowFilter;
 
     const snowDamp = ctx.createBiquadFilter();
     snowDamp.type = 'lowpass';
@@ -170,6 +173,11 @@ export class PalaceSoundscape {
     this.applyVolumes();
   }
 
+  public updateSeason(season: Season): void {
+    this.season = season;
+    this.applyVolumes();
+  }
+
   private applyVolumes(): void {
     if (!this.ctx || !this.masterGain || !this.windGain || !this.snowGain || !this.guqinBus || !this.chimeBus || !this.sfxBus) {
       return;
@@ -185,8 +193,17 @@ export class PalaceSoundscape {
       this.windFilter.frequency.setTargetAtTime(targetFreq, now, 0.8);
     }
 
-    const snowScale = this.snowIntensity === 'heavy' ? 1.25 : this.snowIntensity === 'calm' ? 0.04 : 0.62;
-    this.snowGain.gain.setTargetAtTime(this.settings.snow * 0.055 * snowScale, now, 0.6);
+    // 夏天轉為溫潤的簷下雨聲（較低頻、略厚實），冬天為細柔落雪沙沙，春秋為微風拂葉
+    const isSummer = this.season === 'summer';
+    const isAutumn = this.season === 'autumn';
+    const snowScale = this.snowIntensity === 'heavy' ? 1.45 : this.snowIntensity === 'calm' ? 0.04 : 0.7;
+    const seasonBoost = isSummer ? 2.4 : isAutumn ? 0.85 : 1.0;
+    this.snowGain.gain.setTargetAtTime(this.settings.snow * 0.055 * snowScale * seasonBoost, now, 0.6);
+    if (this.snowFilterNode) {
+      const freq = isSummer ? 1450 : isAutumn ? 2400 : 3400;
+      this.snowFilterNode.frequency.setTargetAtTime(freq, now, 0.6);
+      this.snowFilterNode.Q.setTargetAtTime(isSummer ? 0.45 : 0.7, now, 0.6);
+    }
 
     this.guqinBus.gain.setTargetAtTime(this.settings.guqin * 0.24, now, 0.3);
     this.chimeBus.gain.setTargetAtTime(this.settings.chime * 0.14, now, 0.3);
@@ -513,6 +530,89 @@ export class PalaceSoundscape {
     env.connect(this.sfxBus);
     osc.start(now);
     osc.stop(now + 0.38);
+  }
+
+  /** 暢音戲樓：輕柔古典五聲絲竹短曲 */
+  public playOperaMelody(): void {
+    if (!this.ctx || !this.sfxBus || !this.settings.enabled) return;
+    const seq: Array<[number, number, number]> = [
+      [293.66, 0.0, 0.9],
+      [349.23, 0.32, 0.8],
+      [440.0, 0.64, 1.1],
+      [523.25, 1.02, 0.8],
+      [440.0, 1.34, 0.9],
+      [392.0, 1.72, 1.1],
+      [349.23, 2.15, 0.9],
+      [293.66, 2.52, 1.5],
+      [440.0, 3.05, 1.0],
+      [587.33, 3.45, 2.4],
+    ];
+    for (const [freq, offset, dur] of seq) {
+      const now = this.ctx.currentTime + offset;
+      const osc = this.ctx.createOscillator();
+      const harm = this.ctx.createOscillator();
+      const env = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      harm.type = 'sine';
+      harm.frequency.setValueAtTime(freq * 2, now);
+      const hg = this.ctx.createGain();
+      hg.gain.setValueAtTime(0.18, now);
+      hg.gain.exponentialRampToValueAtTime(0.0001, now + dur * 0.6);
+
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(0.24, now + 0.02);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      osc.connect(env);
+      harm.connect(hg);
+      hg.connect(env);
+      env.connect(this.sfxBus);
+      osc.start(now);
+      harm.start(now);
+      osc.stop(now + dur + 0.1);
+      harm.stop(now + dur + 0.1);
+    }
+  }
+
+  /** 節慶煙火：遠處悶沉低柔的「咚——沙」煙火聲，安靜不刺耳 */
+  public playFireworkBurst(): void {
+    if (!this.ctx || !this.sfxBus || !this.settings.enabled) return;
+    const now = this.ctx.currentTime;
+    // 遠距低頻悶響
+    const boom = this.ctx.createOscillator();
+    const bEnv = this.ctx.createGain();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(118, now);
+    boom.frequency.exponentialRampToValueAtTime(38, now + 0.55);
+    bEnv.gain.setValueAtTime(0.0001, now);
+    bEnv.gain.linearRampToValueAtTime(0.32, now + 0.02);
+    bEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+    boom.connect(bEnv);
+    bEnv.connect(this.sfxBus);
+    boom.start(now);
+    boom.stop(now + 0.76);
+
+    // 細柔星火沙沙
+    const len = Math.floor(this.ctx.sampleRate * 0.85);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const k = 1 - i / len;
+      d[i] = (Math.random() * 2 - 1) * k * k * (Math.random() > 0.6 ? 0.5 : 0.12);
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'bandpass';
+    lp.frequency.value = 1800;
+    lp.Q.value = 0.6;
+    const g = this.ctx.createGain();
+    g.gain.value = 0.28;
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(this.sfxBus);
+    src.start(now + 0.05);
   }
 
   private createPinkNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {

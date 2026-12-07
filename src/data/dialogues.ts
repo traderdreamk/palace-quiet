@@ -1,4 +1,4 @@
-import type { PalaceSaveState, TimeOfDay } from '../types/palace';
+import type { PalaceSaveState, Season, TimeOfDay } from '../types/palace';
 
 export interface DialogueChoice {
   label: string;
@@ -11,6 +11,7 @@ export interface DialogueNode {
   id: string;
   tag: string;
   opening: string;
+  season?: Season;
   timeOfDay?: TimeOfDay;
   minTiles?: number;
   requiresCat?: boolean;
@@ -321,6 +322,146 @@ export const DIALOGUE_NODES: DialogueNode[] = [
       },
     ],
   },
+  {
+    id: 'spring_blossoms',
+    tag: '春棠',
+    season: 'spring',
+    opening: '雪融了之後，整個皇城的黃琉璃瓦全都露出來了，海棠花瓣隨風飄得滿院子都是。',
+    choices: [
+      {
+        label: '春天果然特別明快溫柔',
+        reply: '連橘圓都在青草地上打滾曬太陽呢，偶爾換個季節看心情真好。',
+        warmthGain: 3,
+        candleGain: 3,
+      },
+      {
+        label: '等下還是想切回冬夜看雪',
+        reply: '隨時都可以呀，這裡的四時流轉，本來就只聽你一個人的心意。',
+        warmthGain: 2,
+        candleGain: 2,
+      },
+    ],
+  },
+  {
+    id: 'summer_rain',
+    tag: '夏雨',
+    season: 'summer',
+    opening: '聽見夏雨打在琉璃瓦上的聲音了嗎？青磚濕漉漉的，把宮燈的橘光倒映得格外柔和。',
+    choices: [
+      {
+        label: '外面下雨、裡面點燈最療癒',
+        reply: '草叢裡還有幾隻螢火蟲悄悄飛起來了呢，今晚就好好聽雨吧。',
+        warmthGain: 3,
+        candleGain: 4,
+      },
+      {
+        label: '荷花池的荷葉長得真好',
+        reply: '雨珠滾在荷葉上亮晶晶的，錦鯉也在葉子底下躲雨呢。',
+        warmthGain: 2,
+        candleGain: 3,
+      },
+    ],
+  },
+  {
+    id: 'autumn_ginkgo',
+    tag: '秋杏',
+    season: 'autumn',
+    opening: '秋風一起，金黃銀杏與紅葉飄在紅牆邊，像替宮道鋪了層軟綿綿的錦毯。',
+    choices: [
+      {
+        label: '撿一片完整的銀杏當書籤',
+        reply: '夾進枕雪閣的詩集裡，等冬天再翻開，就會想起今天的秋光。',
+        warmthGain: 3,
+        candleGain: 3,
+      },
+      {
+        label: '秋天的晚霞一定很美',
+        reply: '試著在天時裡切到「暮雪／黃昏」，整座城會染成溫暖的琥珀色喔。',
+        warmthGain: 2,
+        candleGain: 2,
+      },
+    ],
+  },
+  {
+    id: 'opera_music',
+    tag: '戲樓',
+    requiresModule: 'opera_stage',
+    opening: '暢音戲樓的紅燈籠點起來後，整個外朝都像有了節日的氣息。',
+    choices: [
+      {
+        label: '想聽一段小曲放鬆一下',
+        reply: '直接點一下戲台中央，就能奏起一段輕柔的古典五聲小調喔。',
+        warmthGain: 2,
+        candleGain: 3,
+      },
+      {
+        label: '偶爾放場煙火配戲台吧',
+        reply: '按 K 鍵或點「放燈」旁的煙火按鈕，夜空就會綻開溫柔的泥金流光。',
+        warmthGain: 3,
+        candleGain: 4,
+      },
+    ],
+  },
+  {
+    id: 'kitchen_smoke',
+    tag: '茶寮',
+    requiresModule: 'imperial_kitchen',
+    opening: '「煮雪」茶寮的煙囪一直在冒暖白的炊煙，我剛在那兒烤了兩顆蜜橘。',
+    choices: [
+      {
+        label: '有炊煙的地方特別像家',
+        reply: '嗯，再宏偉的宮殿，也要有一點茶香跟熱氣才覺得踏實。',
+        warmthGain: 3,
+        candleGain: 3,
+      },
+      {
+        label: '烤橘子配白茶剛好',
+        reply: '趁熱剝開最香了，這份暖意留給你。',
+        warmthGain: 3,
+        candleGain: 2,
+      },
+    ],
+  },
+  {
+    id: 'waterfall_mist',
+    tag: '飛瀑',
+    requiresModule: 'rockery_waterfall',
+    opening: '疊石飛瀑掛下來以後，遠遠望著那條銀白水流發呆，時間過得特別快。',
+    choices: [
+      {
+        label: '水流配古琴很適合專心做事',
+        reply: '你可以點工具列的「靜心」開一炷香計時，我就在旁邊安靜陪你。',
+        warmthGain: 3,
+        candleGain: 3,
+      },
+      {
+        label: '這裡越來越像真正的御花園了',
+        reply: '一草一木都是你親手排的，世上找不出第二座一樣的入夢。',
+        warmthGain: 3,
+        candleGain: 3,
+      },
+    ],
+  },
+  {
+    id: 'corridor_walk',
+    tag: '長廊',
+    requiresModule: 'corridor',
+    opening: '連成一整排的抄手長廊走起來真舒服，整條廊下都是暖橘色的燈影。',
+    choices: [
+      {
+        label: '下次開巡遊鏡頭慢慢欣賞',
+        reply: '按 C 鍵鏡頭就會像電影一樣緩緩繞著整座城滑行，當桌布看最棒了。',
+        warmthGain: 2,
+        candleGain: 3,
+      },
+      {
+        label: '下雨下雪都不用怕淋濕了',
+        reply: '我就坐在美人靠上，看院子裡的光影一點一點移動。',
+        warmthGain: 3,
+        candleGain: 2,
+      },
+    ],
+  }
 ];
 
 export function pickContextualDialogue(state: PalaceSaveState, excludeId?: string): DialogueNode {
@@ -329,6 +470,7 @@ export function pickContextualDialogue(state: PalaceSaveState, excludeId?: strin
 
   const eligible = DIALOGUE_NODES.filter((node) => {
     if (node.id === excludeId) return false;
+    if (node.season && node.season !== state.settings.season) return false;
     if (node.timeOfDay && node.timeOfDay !== state.settings.timeOfDay) return false;
     if (node.minTiles && tileCount < node.minTiles) return false;
     if (node.requiresCat && !state.settings.catsEnabled) return false;

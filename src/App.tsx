@@ -3,6 +3,7 @@ import { PalaceSoundscape } from './audio/soundscape';
 import { AtmosphereDrawer } from './components/AtmosphereDrawer';
 import { DialogueModal } from './components/DialogueModal';
 import { EventModal } from './components/EventModal';
+import { FocusTimerWidget } from './components/FocusTimerWidget';
 import { HudTop } from './components/HudTop';
 import { IntroVeil } from './components/IntroVeil';
 import { LanternWishModal } from './components/LanternWishModal';
@@ -10,7 +11,7 @@ import { MaidBubble } from './components/MaidBubble';
 import { SettingsModal } from './components/SettingsModal';
 import { TilePanel } from './components/TilePanel';
 import { type PalaceEvent, pickNextEvent } from './data/events';
-import { MODULES } from './data/modules';
+import { MODULES, SEASON_LABELS } from './data/modules';
 import { pickRandom, SNOW_WHISPERS, TIME_WHISPERS } from './data/whispers';
 import { PalaceEngine } from './scene/PalaceEngine';
 import {
@@ -22,19 +23,24 @@ import {
   deleteWishLantern,
   expandPalaceGrid,
   getCandleRatePerMin,
+  loadBlueprintSlot,
   loadSavedState,
   parseSaveJson,
   persistState,
   recordDialogueComplete,
+  recordFocusSession,
   recordJournalEvent,
   renameMaidRecord,
   resolveTimeOfDayFromClock,
   rotateTileRecord,
+  saveBlueprintSlot,
+  setAllTileLights,
   toggleCompanionRecord,
   toggleTileLightsRecord,
 } from './state/palaceState';
 import type {
   AudioSettings,
+  BlueprintSlot,
   CameraMode,
   CompanionId,
   LanternColor,
@@ -64,6 +70,7 @@ export default function App() {
   const [cameraMode, setCameraMode] = useState<CameraMode>('overview');
   const [buildEditMode, setBuildEditMode] = useState(false);
   const [atmosphereOpen, setAtmosphereOpen] = useState(false);
+  const [focusOpen, setFocusOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dialogueOpen, setDialogueOpen] = useState(false);
   const [eventOpen, setEventOpen] = useState(false);
@@ -110,10 +117,32 @@ export default function App() {
     if (!url) return;
     const a = document.createElement('a');
     a.href = url;
-    a.download = `rumeng-${stateRef.current.lastVisitDate}-${Date.now()}.png`;
+    a.download = `rumeng-${stateRef.current.settings.season}-${stateRef.current.lastVisitDate}.png`;
     a.click();
     showToast('已保存純淨無介面 PNG 桌布');
   }, [showToast]);
+
+  const handleLaunchFirework = useCallback(() => {
+    soundRef.current?.unlockAndStart();
+    for (let i = 0; i < 3; i++) {
+      window.setTimeout(() => {
+        engineRef.current?.launchFirework(() => soundRef.current?.playFireworkBurst());
+      }, i * 380);
+    }
+    showToast('流光煙火綻入宮城夜空');
+    showWhisper('抬頭看，今晚的煙火好溫柔。', 5200);
+  }, [showToast, showWhisper]);
+
+  const handleSetCameraMode = useCallback(
+    (next: CameraMode) => {
+      setCameraMode(next);
+      engineRef.current?.setCameraMode(next);
+      if (next === 'follow') showToast(`已切換為隨行視角（跟隨${stateRef.current.maidName}）`);
+      else if (next === 'cruise') showToast('已開啟電影巡遊鏡頭（按 C 或拖曳可調整）');
+      else showToast('已返回自由全景沙盤');
+    },
+    [showToast]
+  );
 
   // 初始化音景與 3D 引擎
   useEffect(() => {
@@ -124,6 +153,7 @@ export default function App() {
       stateRef.current.settings.audio,
       stateRef.current.settings.snow
     );
+    sound.updateSeason(stateRef.current.settings.season);
     soundRef.current = sound;
 
     const engine = new PalaceEngine(host, stateRef.current, {
@@ -167,18 +197,24 @@ export default function App() {
         sound.playSnowmanShake();
         showToast('小雪人晃了晃身子，抖落一肩細雪。');
       },
+      onOperaClick: () => {
+        sound.playOperaMelody();
+        showToast('暢音閣奏起一段清雅五聲絲竹（+2 燭火）');
+        showWhisper('戲台起樂了，聽著真舒心。', 5200);
+        setState((prev) => addCandles(prev, 2));
+      },
       onToggleTileLight: (key, lightsOn) => {
         sound.playLightToggle(lightsOn);
         setState((prev) => toggleTileLightsRecord(prev, key, lightsOn));
       },
       onBellRing: () => {
         sound.playTempleBell();
-        showWhisper('鐘聲落進雪裡，四下都靜了。', 6000);
+        showWhisper('鐘聲落進夜色裡，四下都靜了。', 6000);
         setState((prev) => addCandles(prev, 2));
       },
       onIncenseTouch: () => {
         sound.playIncenseTouch();
-        showWhisper('添了一縷安神檀香。', 4200);
+        showWhisper('添了一縷安神暖香。', 4200);
       },
       onWalkStep: () => {
         sound.playSnowStep();
@@ -197,13 +233,13 @@ export default function App() {
     };
   }, [showToast, showWhisper]);
 
-  // 僅在場景相關狀態改變時同步至 3D 引擎
   useEffect(() => {
     engineRef.current?.applyState(stateRef.current);
   }, [
     state.tiles,
     state.expandedGrid,
     state.activeCompanions,
+    state.settings.season,
     state.settings.timeOfDay,
     state.settings.snow,
     state.settings.quality,
@@ -215,7 +251,8 @@ export default function App() {
   useEffect(() => {
     soundRef.current?.updateSettings(state.settings.audio);
     soundRef.current?.updateSnowIntensity(state.settings.snow);
-  }, [state.settings.audio, state.settings.snow]);
+    soundRef.current?.updateSeason(state.settings.season);
+  }, [state.settings.audio, state.settings.snow, state.settings.season]);
 
   // 自動存檔
   useEffect(() => {
@@ -240,7 +277,7 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // 柔和微事件提醒（絕不強制彈窗打斷觀景，只在「手札」旁亮起淡金小點）
+  // 柔和微事件提醒
   useEffect(() => {
     if (!entered) return;
     const firstTimer = window.setTimeout(() => {
@@ -298,11 +335,11 @@ export default function App() {
         setCameraMode('overview');
         engineRef.current?.resetCamera();
       } else if (k === 'f') {
-        setCameraMode((m) => {
-          const next = m === 'follow' ? 'overview' : 'follow';
-          engineRef.current?.setCameraMode(next);
-          return next;
-        });
+        handleSetCameraMode(cameraMode === 'follow' ? 'overview' : 'follow');
+      } else if (k === 'c') {
+        handleSetCameraMode(cameraMode === 'cruise' ? 'overview' : 'cruise');
+      } else if (k === 'k') {
+        handleLaunchFirework();
       } else if (k === 'b') {
         setBuildEditMode((b) => {
           const next = !b;
@@ -324,7 +361,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleCapturePhoto]);
+  }, [cameraMode, handleCapturePhoto, handleLaunchFirework, handleSetCameraMode]);
 
   const handleEnter = () => {
     if (entered) return;
@@ -332,7 +369,7 @@ export default function App() {
     soundRef.current?.unlockAndStart();
     window.setTimeout(() => setVeilMounted(false), 950);
     window.setTimeout(() => {
-      showWhisper('雪落無聲，歡迎回到入夢。', 5600);
+      showWhisper('歡迎回到入夢，今日也慢慢來罷。', 5600);
     }, 1150);
   };
 
@@ -344,10 +381,21 @@ export default function App() {
       }
       return { ...prev, settings: nextSettings };
     });
+    if (patch.season && patch.season !== state.settings.season) {
+      const label = SEASON_LABELS[patch.season].name;
+      showToast(`四時流轉 · 已切至「${label}」`);
+      const sLine: Record<PalaceSettings['season'], string> = {
+        winter: '又回到落雪的冬天了，好安靜。',
+        spring: '積雪融化，海棠花開得正好呢。',
+        summer: '聽，夏雨落在琉璃瓦上的聲音。',
+        autumn: '秋風起，銀杏葉一片一片飄下來了。',
+      };
+      showWhisper(sLine[patch.season], 5200);
+    }
     if (patch.timeOfDay && patch.timeOfDay !== state.settings.timeOfDay) {
       showWhisper(pickRandom(TIME_WHISPERS[patch.timeOfDay]), 4800);
     }
-    if (patch.snow && patch.snow !== state.settings.snow) {
+    if (patch.snow && patch.snow !== state.settings.snow && state.settings.season === 'winter') {
       showWhisper(pickRandom(SNOW_WHISPERS[patch.snow]), 4800);
     }
     if (patch.showWhispers === false) {
@@ -365,6 +413,32 @@ export default function App() {
       },
     }));
   };
+
+  const handleSetAllLights = (on: boolean) => {
+    soundRef.current?.playBuildChime();
+    setState((prev) => {
+      const next = setAllTileLights(prev, on);
+      persistState(next);
+      return next;
+    });
+    showToast(on ? '全城宮燈已齊齊點亮' : '全城已熄燈入靜');
+  };
+
+  const handleFocusComplete = useCallback(
+    (minutes: number, candleReward: number) => {
+      soundRef.current?.playTempleBell();
+      engineRef.current?.launchSkyLantern('amber');
+      engineRef.current?.launchSkyLantern('jade');
+      setState((prev) => {
+        const next = recordFocusSession(prev, minutes, candleReward);
+        persistState(next);
+        return next;
+      });
+      showToast(`靜心 ${minutes} 分鐘圓滿！已鳴鐘放燈（+${candleReward} 燭火）`);
+      showWhisper('辛苦啦，歇口氣喝杯溫茶罷。', 6500);
+    },
+    [showToast, showWhisper]
+  );
 
   const handleBuild = (gx: number, gz: number, moduleId: ModuleId) => {
     const res = applyBuildModule(state, gx, gz, moduleId, state.tiles[`${gx},${gz}`]?.rotation ?? 0);
@@ -391,7 +465,27 @@ export default function App() {
     soundRef.current?.playTempleBell();
     setSettingsOpen(false);
     showToast('御旨擴疆成功 · 皇城已拓至 7×7（49 境），外牆與護城河已外推');
-    showWhisper('城牆外推了一圈，又有好多雪地可以慢慢佈置了。', 6200);
+    showWhisper('城牆外推了一圈，又有好多院地可以慢慢佈置了。', 6200);
+  };
+
+  const handleSaveBlueprint = (slotId: BlueprintSlot['id'], label: string) => {
+    setState((prev) => {
+      const next = saveBlueprintSlot(prev, slotId, label);
+      persistState(next);
+      return next;
+    });
+    soundRef.current?.playMaidChime();
+  };
+
+  const handleLoadBlueprint = (slotId: BlueprintSlot['id']) => {
+    setState((prev) => {
+      const next = loadBlueprintSlot(prev, slotId);
+      persistState(next);
+      return next;
+    });
+    soundRef.current?.playBuildChime();
+    setSelectedPlot(null);
+    engineRef.current?.setSelectedPlotKey(null);
   };
 
   const handleLaunchWish = (text: string, color: LanternColor) => {
@@ -401,7 +495,7 @@ export default function App() {
     persistState(res.state);
     soundRef.current?.playSkyLanternLaunch();
     engineRef.current?.launchSkyLantern(color);
-    showToast('孔明燈已升入雪夜');
+    showToast('孔明燈已升入夜空');
     showWhisper('願這盞燈把你的心意帶到很高的地方。', 5800);
   };
 
@@ -464,6 +558,7 @@ export default function App() {
             cameraMode={cameraMode}
             buildEditMode={buildEditMode}
             atmosphereOpen={atmosphereOpen}
+            focusOpen={focusOpen}
             hasPendingEvent={Boolean(pendingEvent)}
             onToggleAudio={() => handleUpdateAudio({ enabled: !state.settings.audio.enabled })}
             onToggleAtmosphere={() => {
@@ -479,14 +574,7 @@ export default function App() {
                 return next;
               });
             }}
-            onToggleCameraMode={() => {
-              setCameraMode((m) => {
-                const next = m === 'follow' ? 'overview' : 'follow';
-                engineRef.current?.setCameraMode(next);
-                showToast(next === 'follow' ? '已切換為隨行視角' : '已返回全景沙盤');
-                return next;
-              });
-            }}
+            onSetCameraMode={handleSetCameraMode}
             onResetCamera={() => {
               setCameraMode('overview');
               engineRef.current?.resetCamera();
@@ -503,6 +591,8 @@ export default function App() {
               setAtmosphereOpen(false);
               setWishOpen(true);
             }}
+            onLaunchFirework={handleLaunchFirework}
+            onToggleFocus={() => setFocusOpen((f) => !f)}
             onCapturePhoto={handleCapturePhoto}
             onToggleZen={() => {
               setZenMode((z) => {
@@ -520,12 +610,21 @@ export default function App() {
 
           {toast && !zenMode && <div className="toast-banner glass-panel">{toast}</div>}
 
+          {focusOpen && !zenMode && (
+            <FocusTimerWidget
+              totalFocusMinutes={state.focusMinutes}
+              onComplete={handleFocusComplete}
+              onClose={() => setFocusOpen(false)}
+            />
+          )}
+
           {atmosphereOpen && !zenMode && (
             <AtmosphereDrawer
               settings={state.settings}
               fps={fps}
               onUpdateSettings={handleUpdateSettings}
               onUpdateAudio={handleUpdateAudio}
+              onSetAllLights={handleSetAllLights}
             />
           )}
 
@@ -558,7 +657,7 @@ export default function App() {
             <div className="bottom-hint">
               {buildEditMode
                 ? '修繕模式 · 點選已建院落可旋轉或改建 · 按 B 返回漫遊'
-                : `點雪地喚${state.maidName}慢行 · 雙擊她茶話 · 點御貓撸貓 · P 截圖 · H 純淨觀景`}
+                : `點地喚${state.maidName}慢行 · C 電影巡遊 · K 煙火 · P 桌布截圖 · H 純淨觀景`}
             </div>
           )}
 
@@ -635,6 +734,8 @@ export default function App() {
                 showToast(enabled ? '已開啟隨喜沙盒：免消耗燭火自由營造' : '已恢復慢養成模式');
               }}
               onExpandGrid={handleExpandGrid}
+              onSaveBlueprint={handleSaveBlueprint}
+              onLoadBlueprint={handleLoadBlueprint}
               onGiftCandles={() => {
                 setState((prev) => addCandles(prev, 50));
                 soundRef.current?.playMaidChime();

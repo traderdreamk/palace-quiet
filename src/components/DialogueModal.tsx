@@ -108,7 +108,7 @@ export function DialogueModal({
             className={`tab-btn ${tab === 'guests' ? 'active' : ''}`}
             onClick={() => setTab('guests')}
           >
-            生靈與迎客（已邀 {state.activeCompanions.length}/3）
+            生靈與迎客（已邀 {state.activeCompanions.length}/{COMPANION_DEFS.length}）
           </button>
         </div>
 
@@ -167,10 +167,12 @@ export function DialogueModal({
               <div>
                 <div className="guest-title">
                   <strong>宮貓 · {CAT_PROFILES[0].name}</strong>
-                  {unlockedCount >= 6 ? (
-                    <span className="pill-tag">與 {CAT_PROFILES[1].name} 同行</span>
+                  {unlockedCount >= 12 ? (
+                    <span className="pill-tag">橘圓 · 雪團 · 墨玉（三貓同行）</span>
+                  ) : unlockedCount >= 6 ? (
+                    <span className="pill-tag">橘圓 · 雪團（12 境迎墨玉）</span>
                   ) : (
-                    <span className="pill-tag muted">闢滿 6 境迎來 {CAT_PROFILES[1].name}</span>
+                    <span className="pill-tag muted">6 境迎雪團 · 12 境迎墨玉</span>
                   )}
                 </div>
                 <p className="guest-desc">會在雪地踩出小梅花印、蜷在暖閣打盹。點擊小貓可撸貓聽呼嚕。</p>

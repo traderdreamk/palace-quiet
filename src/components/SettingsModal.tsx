@@ -1,28 +1,38 @@
 import { useRef, useState } from 'react';
-import { Download, Expand, RotateCcw, Upload, X } from 'lucide-react';
+import { Bookmark, Download, Expand, RotateCcw, Upload, X } from 'lucide-react';
 import { PALACE_EVENTS } from '../data/events';
 import {
   EXPAND_GRID_COST,
   getTotalGridCount,
   getUnlockedCount,
 } from '../state/palaceState';
-import type { PalaceSaveState } from '../types/palace';
+import type { BlueprintSlot, PalaceSaveState } from '../types/palace';
 
 interface SettingsModalProps {
   state: PalaceSaveState;
   onClose: () => void;
   onToggleSandbox: (enabled: boolean) => void;
   onExpandGrid: () => void;
+  onSaveBlueprint: (slotId: BlueprintSlot['id'], label: string) => void;
+  onLoadBlueprint: (slotId: BlueprintSlot['id']) => void;
   onGiftCandles: () => void;
   onImportJson: (raw: string) => boolean;
   onResetPalace: () => void;
 }
+
+const SLOTS: Array<{ id: BlueprintSlot['id']; defaultLabel: string }> = [
+  { id: 'slot_a', defaultLabel: '甲卷・主城' },
+  { id: 'slot_b', defaultLabel: '乙卷・園林' },
+  { id: 'slot_c', defaultLabel: '丙卷・別苑' },
+];
 
 export function SettingsModal({
   state,
   onClose,
   onToggleSandbox,
   onExpandGrid,
+  onSaveBlueprint,
+  onLoadBlueprint,
   onGiftCandles,
   onImportJson,
   onResetPalace,
@@ -75,13 +85,9 @@ export function SettingsModal({
         <div className="stat-grid cols-4">
           <div className="stat-box">
             <strong>
-              {getUnlockedCount(state)} / {getTotalGridCount(state.expandedGrid)}
+              {getUnlockedCount(state)}/{getTotalGridCount(state.expandedGrid)}
             </strong>
             <span>已闢院境</span>
-          </div>
-          <div className="stat-box">
-            <strong>{state.daysVisited}</strong>
-            <span>入園日數</span>
           </div>
           <div className="stat-box">
             <strong>{state.warmth}</strong>
@@ -93,15 +99,19 @@ export function SettingsModal({
             </strong>
             <span>手札奇聞</span>
           </div>
+          <div className="stat-box">
+            <strong>{state.focusMinutes}</strong>
+            <span>靜心分鐘</span>
+          </div>
         </div>
 
         <div className="drawer-section">
           <div className="drawer-label">
             <span>皇城疆域與體驗</span>
-            <span className="drawer-sub">v0.3.0 瑞雪長安版</span>
+            <span className="drawer-sub">v0.4.0 四季盛景版</span>
           </div>
           <label className="toggle-row">
-            <span>隨喜沙盒（免消耗燭火，自由試看全部建築）</span>
+            <span>隨喜沙盒（免消耗燭火，自由試看全部 19 種建築）</span>
             <input
               type="checkbox"
               checked={state.settings.sandboxMode}
@@ -131,28 +141,67 @@ export function SettingsModal({
 
         <div className="drawer-section">
           <div className="drawer-label">
-            <span>互動與快捷鍵</span>
+            <span>皇城佈局藍圖（三卷快照）</span>
+            <span className="drawer-sub">隨時保存或切換設計方案</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {SLOTS.map(({ id, defaultLabel }) => {
+              const saved = state.blueprints[id];
+              return (
+                <div className="blueprint-row" key={id}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Bookmark size={13} color="#e6be73" />
+                    <span style={{ fontSize: 12.5 }}>{saved?.label ?? defaultLabel}</span>
+                    <span className="drawer-sub">
+                      {saved
+                        ? `${saved.tileCount} 境 · ${saved.expandedGrid ? '7×7' : '5×5'} · ${saved.dateLabel}`
+                        : '空白卷軸'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      onClick={() => {
+                        onSaveBlueprint(id, defaultLabel);
+                        setStatusMsg(`已將目前佈局存入「${defaultLabel}」。`);
+                      }}
+                    >
+                      存入
+                    </button>
+                    {saved && (
+                      <button
+                        type="button"
+                        className="primary-btn"
+                        style={{ padding: '4px 10px', fontSize: 12 }}
+                        onClick={() => {
+                          onLoadBlueprint(id);
+                          setStatusMsg(`已切換為「${saved.label}」佈局。`);
+                        }}
+                      >
+                        載入
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="drawer-section">
+          <div className="drawer-label">
+            <span>快捷鍵與互動</span>
           </div>
           <ul className="guide-list">
             <li>
-              <strong>左鍵拖曳／滾輪</strong>：旋轉與縮放視角；<strong>右鍵拖曳</strong>平移畫面。
+              <strong><code>H</code></strong> 純淨觀景 · <strong><code>C</code></strong> 電影巡遊 ·{' '}
+              <strong><code>F</code></strong> 隨行 · <strong><code>R</code></strong> 重置鏡頭 ·{' '}
+              <strong><code>B</code></strong> 修繕 · <strong><code>K</code></strong> 燃放煙火 ·{' '}
+              <strong><code>P</code></strong> 保存無介面 PNG 桌布。
             </li>
             <li>
-              <strong>點擊泛金邊雲霧</strong>：撥霧拓城；道路、長廊轉角與金水池拱橋皆會自動接平。
-            </li>
-            <li>
-              <strong>點擊／雙擊 {state.maidName}</strong>：單擊問候（+1 燭火），雙擊開啟爐邊茶話。
-            </li>
-            <li>
-              <strong>點擊御貓與雪人</strong>：撸貓聽「喵～」跳躍撒花（+1 燭火），點雪人會搖頭抖雪。
-            </li>
-            <li>
-              <strong>點擊暖窗／宮燈／香爐／古鐘</strong>：開關燈、添檀煙或敲響角樓古鐘。
-            </li>
-            <li>
-              <strong>快捷鍵</strong>：<code>H</code> 純淨觀景 · <code>F</code> 隨行 ·{' '}
-              <code>R</code> 重置鏡頭 · <code>B</code> 修繕 · <code>P</code> 保存純淨 PNG 桌布 ·{' '}
-              <code>Esc</code> 關閉面板。
+              <strong>點擊建築互動</strong>：暢音戲樓可奏古風雅樂、角樓銅鐘可敲響、雪人可抖雪、香爐與茶寮炭爐可添煙、御貓可撸貓、雙擊 {state.maidName} 開啟茶話。
             </li>
           </ul>
         </div>

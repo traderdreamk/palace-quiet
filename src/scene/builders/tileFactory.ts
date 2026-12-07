@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TILE_SIZE } from '../../data/modules';
-import type { MaidActivity, NeighborMask, TileRecord } from '../../types/palace';
-import { createWaterMaterial } from '../shaders';
+import type { MaidActivity, NeighborMask, Season, TileRecord } from '../../types/palace';
+import { createWaterfallMaterial, createWaterMaterial } from '../shaders';
 import type { TextureLibrary } from '../textures';
 import {
   type AnimatedLantern,
@@ -41,6 +41,7 @@ export interface TileWaypoint {
 export interface BuiltTileInstance {
   key: string;
   neighborSig: string;
+  builtSeason: Season;
   record: TileRecord;
   group: THREE.Group;
   contentGroup: THREE.Group;
@@ -48,6 +49,8 @@ export interface BuiltTileInstance {
   windowMats: THREE.MeshStandardMaterial[];
   swayTargets: SwayTarget[];
   waterMats: THREE.ShaderMaterial[];
+  waterfallMats: THREE.ShaderMaterial[];
+  orbitLanterns: Array<{ obj: THREE.Object3D; radius: number; speed: number; phase: number; y: number }>;
   koiList: AnimatedKoi[];
   smokeAnchors: THREE.Vector3[];
   plumAnchors: THREE.Vector3[];
@@ -304,7 +307,8 @@ export function buildTileInstance(
   neighbors: NeighborMask,
   mats: MaterialLibrary,
   tex: TextureLibrary,
-  animateReveal: boolean
+  animateReveal: boolean,
+  season: Season = 'winter'
 ): BuiltTileInstance {
   const { gx, gz, key, moduleId, rotation, lightsOn } = record;
   const group = new THREE.Group();
@@ -324,6 +328,8 @@ export function buildTileInstance(
   const windowMats: THREE.MeshStandardMaterial[] = [];
   const swayTargets: SwayTarget[] = [];
   const waterMats: THREE.ShaderMaterial[] = [];
+  const waterfallMats: THREE.ShaderMaterial[] = [];
+  const orbitLanterns: Array<{ obj: THREE.Object3D; radius: number; speed: number; phase: number; y: number }> = [];
   const koiList: AnimatedKoi[] = [];
   const smokeAnchors: THREE.Vector3[] = [];
   const plumAnchors: THREE.Vector3[] = [];
@@ -436,7 +442,7 @@ export function buildTileInstance(
       }
 
       // 左前老紅梅樹
-      const plum = createPlumTree(mats, { seed: 42, scale: 1.06, variant: 'crimson' });
+      const plum = createPlumTree(mats, { seed: 42, scale: 1.06, variant: 'crimson', season });
       plum.group.position.set(-3.25, 0, 2.75);
       contentGroup.add(plum.group);
       swayTargets.push(plum.sway);
@@ -507,7 +513,7 @@ export function buildTileInstance(
       plumAnchors.push(new THREE.Vector3(-3.2, 2.3, 2.75).add(group.position));
 
       // 右側白梅襯景
-      const plum2 = createPlumTree(mats, { seed: 88, scale: 0.78, variant: 'white' });
+      const plum2 = createPlumTree(mats, { seed: 88, scale: 0.78, variant: 'white', season });
       plum2.group.position.set(3.75, 0, -0.95);
       contentGroup.add(plum2.group);
       swayTargets.push(plum2.sway);
@@ -629,7 +635,7 @@ export function buildTileInstance(
       contentGroup.add(l2.group);
       lanterns.push(l2.anim);
 
-      const smallPlum = createPlumTree(mats, { seed: seedBase + 3, scale: 0.78, variant: 'crimson' });
+      const smallPlum = createPlumTree(mats, { seed: seedBase + 3, scale: 0.78, variant: 'crimson', season });
       smallPlum.group.position.set(3.25, 0, -2.7);
       contentGroup.add(smallPlum.group);
       swayTargets.push(smallPlum.sway);
@@ -664,7 +670,7 @@ export function buildTileInstance(
         [3.0, 2.75, 1.12, 'crimson'],
       ];
       trees.forEach(([tx, tz, sc, v], idx) => {
-        const p = createPlumTree(mats, { seed: seedBase + idx * 11, scale: sc, variant: v });
+        const p = createPlumTree(mats, { seed: seedBase + idx * 11, scale: sc, variant: v, season });
         p.group.position.set(tx, 0, tz);
         contentGroup.add(p.group);
         swayTargets.push(p.sway);
@@ -758,11 +764,11 @@ export function buildTileInstance(
         addRoadArm(contentGroup, mats, key, dir, { startDist: 0.9, style: 'stepping' });
       }
 
-      const p1 = createSnowPine(mats, { seed: seedBase + 1, scale: 1.18 });
+      const p1 = createSnowPine(mats, { seed: seedBase + 1, scale: 1.18, season });
       p1.group.position.set(-2.85, 0, -2.7);
-      const p2 = createSnowPine(mats, { seed: seedBase + 2, scale: 0.96 });
+      const p2 = createSnowPine(mats, { seed: seedBase + 2, scale: 0.96, season });
       p2.group.position.set(2.9, 0, -2.5);
-      const p3 = createSnowPine(mats, { seed: seedBase + 3, scale: 0.9 });
+      const p3 = createSnowPine(mats, { seed: seedBase + 3, scale: 0.9, season });
       p3.group.position.set(2.85, 0, 2.75);
       contentGroup.add(p1.group, p2.group, p3.group);
       swayTargets.push(p1.sway, p2.sway, p3.sway);
@@ -876,15 +882,22 @@ export function buildTileInstance(
           }
         }
 
+        const joinedBoth = isStraightEW
+          ? neighbors.eastCorridor && neighbors.westCorridor
+          : neighbors.northCorridor && neighbors.southCorridor;
+        const joinedAny = isStraightEW
+          ? neighbors.eastCorridor || neighbors.westCorridor
+          : neighbors.northCorridor || neighbors.southCorridor;
         const roof = createCurvedImperialRoof(mats, {
-          width: len + 0.25,
+          width: joinedAny ? TILE_SIZE + 0.14 : len + 0.25,
           depth: w + 1.35,
-          ridgeWidth: len - 0.2,
+          ridgeWidth: joinedBoth ? TILE_SIZE + 0.16 : joinedAny ? TILE_SIZE + 0.08 : len - 0.2,
           height: 1.05,
-          flare: 0.14,
+          flare: joinedAny ? 0.0 : 0.14,
           tileType: 'green',
           snowCap: true,
           icicles: true,
+          seamlessEnds: joinedAny,
         });
         roof.position.y = platH + colH + 0.02;
         straight.add(roof);
@@ -972,7 +985,7 @@ export function buildTileInstance(
       }
 
       // 角落點綴梅花與翠竹（永遠避開十字軸）
-      const plum = createPlumTree(mats, { seed: seedBase + 19, scale: 0.78, variant: 'crimson' });
+      const plum = createPlumTree(mats, { seed: seedBase + 19, scale: 0.78, variant: 'crimson', season });
       plum.group.position.set(-3.2, 0, 3.2);
       contentGroup.add(plum.group);
       swayTargets.push(plum.sway);
@@ -1063,12 +1076,12 @@ export function buildTileInstance(
       centerLan.anim.basePoolOpacity = 0.44;
       lanterns.push(centerLan.anim);
 
-      const plum = createPlumTree(mats, { seed: seedBase + 7, scale: 0.88, variant: 'crimson' });
+      const plum = createPlumTree(mats, { seed: seedBase + 7, scale: 0.88, variant: 'crimson', season });
       plum.group.position.set(-3.35, 0, -3.2);
       contentGroup.add(plum.group);
       swayTargets.push(plum.sway);
 
-      const plumW = createPlumTree(mats, { seed: seedBase + 14, scale: 0.72, variant: 'white' });
+      const plumW = createPlumTree(mats, { seed: seedBase + 14, scale: 0.72, variant: 'white', season });
       plumW.group.position.set(3.35, 0, 3.25);
       contentGroup.add(plumW.group);
       swayTargets.push(plumW.sway);
@@ -1122,12 +1135,44 @@ export function buildTileInstance(
       const waterMat = createWaterMaterial();
       waterMats.push(waterMat);
       const waterPlane = new THREE.Mesh(
-        new THREE.PlaneGeometry(TILE_SIZE - bankW * 1.82, TILE_SIZE - bankW * 1.82, 20, 20),
+        new THREE.PlaneGeometry(TILE_SIZE - bankW * 1.82, TILE_SIZE - bankW * 1.82, 16, 16),
         waterMat
       );
       waterPlane.rotation.x = -Math.PI / 2;
       waterPlane.position.y = -0.05;
       contentGroup.add(waterPlane);
+
+      // 春夏秋漂浮荷葉（夏季盛開粉紅荷花！）
+      if (season !== 'winter') {
+        const padMat = new THREE.MeshStandardMaterial({
+          color: season === 'autumn' ? '#5e6b3f' : '#2e6e48',
+          roughness: 0.72,
+        });
+        const flowerMat = new THREE.MeshStandardMaterial({
+          color: '#f7a6bd',
+          emissive: new THREE.Color('#c44d6f'),
+          emissiveIntensity: 0.25,
+          roughness: 0.55,
+        });
+        const pads: Array<[number, number, number, boolean]> = [
+          [-2.6, -2.5, 0.42, true],
+          [-2.0, -2.9, 0.3, false],
+          [2.5, 2.4, 0.44, true],
+          [1.9, 2.8, 0.28, false],
+          [-2.5, 2.5, 0.36, true],
+          [2.6, -2.2, 0.34, false],
+        ];
+        for (const [px, pz, pr, hasFlower] of pads) {
+          const pad = new THREE.Mesh(new THREE.CylinderGeometry(pr, pr, 0.02, 9), padMat);
+          pad.position.set(px, -0.02, pz);
+          contentGroup.add(pad);
+          if (hasFlower && season === 'summer') {
+            const bud = new THREE.Mesh(new THREE.DodecahedronGeometry(0.14, 0), flowerMat);
+            bud.position.set(px, 0.08, pz);
+            contentGroup.add(bud);
+          }
+        }
+      }
 
       // 自動決定拱橋連接方位：主軸依 rotation（橫/縱），若有垂直側已闢鄰居自動長出八角觀魚台＋支橋！
       const primaryDirs: Cardinal[] = rotation % 2 === 0 ? ['east', 'west'] : ['north', 'south'];
@@ -1345,7 +1390,7 @@ export function buildTileInstance(
       rotatedGroup.add(vat);
       pushRotatedSmoke(burner.smokeLocalPos.clone().add(burner.group.position));
 
-      const pine = createSnowPine(mats, { seed: seedBase + 31, scale: 0.88 });
+      const pine = createSnowPine(mats, { seed: seedBase + 31, scale: 0.88, season });
       pine.group.position.set(3.25, 0, 2.55);
       rotatedGroup.add(pine.group);
       swayTargets.push(pine.sway);
@@ -1447,7 +1492,7 @@ export function buildTileInstance(
       lanterns[0].basePoolOpacity = 0.38;
 
       for (const dir of [-1, 1]) {
-        const p = createSnowPine(mats, { seed: seedBase + dir * 4, scale: 0.78 });
+        const p = createSnowPine(mats, { seed: seedBase + dir * 4, scale: 0.78, season });
         p.group.position.set(dir * 3.6, 0, 3.55);
         rotatedGroup.add(p.group);
         swayTargets.push(p.sway);
@@ -1657,7 +1702,7 @@ export function buildTileInstance(
       contentGroup.add(dummyLan.group);
       lanterns.push(dummyLan.anim);
 
-      const plum = createPlumTree(mats, { seed: seedBase + 41, scale: 1.05, variant: 'crimson' });
+      const plum = createPlumTree(mats, { seed: seedBase + 41, scale: 1.05, variant: 'crimson', season });
       plum.group.position.set(3.0, 0, -2.9);
       contentGroup.add(plum.group);
       swayTargets.push(plum.sway);
@@ -1945,6 +1990,383 @@ export function buildTileInstance(
       );
       break;
     }
+
+    case 'floating_lotus': {
+      // 曲水流觴：環形清透翡翠水渠＋青石島心＋6 盞漂流發光蓮花河燈
+      addSeamlessBaseSlab(contentGroup, mats, key, 'pond', neighbors);
+      const bed = new THREE.Mesh(
+        new THREE.BoxGeometry(TILE_SIZE - 0.04, 0.12, TILE_SIZE - 0.04),
+        new THREE.MeshStandardMaterial({ color: '#144c59', roughness: 0.9 })
+      );
+      bed.position.y = -0.42;
+      contentGroup.add(bed);
+
+      const bankW = 1.0;
+      const bSides: Array<[number, number, number, number]> = [
+        [0, -(TILE_SIZE - bankW) * 0.5, TILE_SIZE + 0.02, bankW],
+        [0, (TILE_SIZE - bankW) * 0.5, TILE_SIZE + 0.02, bankW],
+        [-(TILE_SIZE - bankW) * 0.5, 0, bankW, TILE_SIZE - bankW * 2 + 0.02],
+        [(TILE_SIZE - bankW) * 0.5, 0, bankW, TILE_SIZE - bankW * 2 + 0.02],
+      ];
+      for (const [bx, bz, bw, bd] of bSides) {
+        const bank = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.52, bd), mats.marble);
+        bank.position.set(bx, -0.22, bz);
+        bank.receiveShadow = true;
+        contentGroup.add(bank);
+        const top = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.9, 0.055, bd * 0.9), mats.snow);
+        top.position.set(bx, 0.065, bz);
+        top.receiveShadow = true;
+        contentGroup.add(top);
+      }
+
+      const wm = createWaterMaterial(false);
+      waterMats.push(wm);
+      const wPlane = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 8.2, 12, 12), wm);
+      wPlane.rotation.x = -Math.PI / 2;
+      wPlane.position.y = -0.05;
+      contentGroup.add(wPlane);
+
+      // 中心漢白玉圓島＋小石桌茶盞
+      const island = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.9, 0.55, 12), mats.marble);
+      island.position.y = -0.14;
+      island.receiveShadow = true;
+      island.userData = { kind: 'ground', tileKey: key };
+      contentGroup.add(island);
+      const islandTop = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.55, 0.05, 12), mats.brickSnow);
+      islandTop.position.y = 0.14;
+      contentGroup.add(islandTop);
+
+      const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.42, 0.08, 8), mats.marble);
+      tbl.position.y = 0.58;
+      const tLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 0.42, 8), mats.marble);
+      tLeg.position.y = 0.35;
+      contentGroup.add(tbl, tLeg);
+
+      // 連通各已闢鄰居的平整石橋
+      const bDirs = openDirs.length > 0 ? openDirs : (['north', 'south'] as Cardinal[]);
+      for (const dir of bDirs) {
+        addRoadArm(contentGroup, mats, key, dir, {
+          startDist: 1.55,
+          style: 'marble',
+          withCurbs: false,
+          y: 0.1,
+        });
+      }
+
+      // 6 盞隨水慢旋的發光蓮花河燈
+      const lotusColors = ['#ff9db4', '#ffbe6b', '#ffdbe5', '#ffaa54', '#ffb3c6', '#ffe3a3'];
+      const padM = new THREE.MeshStandardMaterial({ color: '#2b6147', roughness: 0.7 });
+      lotusColors.forEach((col, i) => {
+        const lg = new THREE.Group();
+        const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.025, 8), padM);
+        const petalMat = new THREE.MeshStandardMaterial({
+          color: col,
+          emissive: new THREE.Color(col),
+          emissiveIntensity: lightsOn ? 1.85 : 0.15,
+          roughness: 0.35,
+        });
+        garlandMats.push(petalMat);
+        const lotus = new THREE.Mesh(new THREE.DodecahedronGeometry(0.14, 0), petalMat);
+        lotus.position.y = 0.09;
+        const glow = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: tex.softGlowMap,
+            color: col,
+            transparent: true,
+            opacity: lightsOn ? 0.52 : 0,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        glow.scale.set(0.95, 0.95, 1);
+        glow.position.y = 0.1;
+        lg.add(pad, lotus, glow);
+        contentGroup.add(lg);
+        orbitLanterns.push({
+          obj: lg,
+          radius: 2.65 + (i % 2) * 0.45,
+          speed: 0.22 + (i % 3) * 0.04,
+          phase: (i / lotusColors.length) * Math.PI * 2,
+          y: -0.01,
+        });
+      });
+
+      const bam = createBambooCluster(mats, { seed: seedBase + 61, count: 5 });
+      bam.group.position.set(-3.95, 0.06, -3.95);
+      contentGroup.add(bam.group);
+      swayTargets.push(bam.sway);
+
+      const sl = createStoneLantern(mats, tex, { withLight: true, tileKey: key, isOn: lightsOn });
+      sl.group.position.set(3.9, 0.06, -3.9);
+      contentGroup.add(sl.group);
+      lanterns.push(sl.anim);
+
+      waypoints.push(toWorldWaypoint(new THREE.Vector3(0, 0.18, 0.7), 0, group.position, 'pond'));
+      break;
+    }
+
+    case 'rockery_waterfall': {
+      // 疊石飛瀑：巍峨假山峰＋動態 GLSL 銀白飛瀑＋山腳碧潭
+      addSeamlessBaseSlab(contentGroup, mats, key, 'snow', neighbors);
+      for (const dir of openDirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 2.8, style: 'stepping' });
+      }
+
+      // 山腳翡翠碧潭
+      const poolRim = new THREE.Mesh(new THREE.CylinderGeometry(2.65, 2.8, 0.24, 14), mats.marble);
+      poolRim.position.set(0, 0.06, 1.35);
+      poolRim.receiveShadow = true;
+      rotatedGroup.add(poolRim);
+
+      const pWaterMat = createWaterMaterial(false);
+      waterMats.push(pWaterMat);
+      const pWater = new THREE.Mesh(new THREE.CircleGeometry(2.38, 16), pWaterMat);
+      pWater.rotation.x = -Math.PI / 2;
+      pWater.position.set(0, 0.19, 1.35);
+      rotatedGroup.add(pWater);
+
+      // 層疊巍峨太湖石主峰與副峰
+      const mainPeak = createTaihuRock(mats, { seed: seedBase + 71, scale: 2.35 });
+      mainPeak.position.set(0, 0, -1.75);
+      const leftPeak = createTaihuRock(mats, { seed: seedBase + 72, scale: 1.55 });
+      leftPeak.position.set(-2.25, 0, -1.1);
+      const rightPeak = createTaihuRock(mats, { seed: seedBase + 73, scale: 1.45 });
+      rightPeak.position.set(2.15, 0, -1.25);
+      rotatedGroup.add(mainPeak, leftPeak, rightPeak);
+
+      // 動態 GLSL 瀑布水流曲面
+      const wfMat = createWaterfallMaterial();
+      waterfallMats.push(wfMat);
+      const wfMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 2.95, 1, 6), wfMat);
+      wfMesh.position.set(0, 1.55, -0.35);
+      wfMesh.rotation.x = -0.22;
+      rotatedGroup.add(wfMesh);
+
+      // 山腳水霧煙點
+      pushRotatedSmoke(new THREE.Vector3(0, 0.3, 0.2));
+
+      // 山崖古松與紅梅
+      const pine = createSnowPine(mats, { seed: seedBase + 74, scale: 1.05, season });
+      pine.group.position.set(-2.9, 0, -2.85);
+      const plum = createPlumTree(mats, { seed: seedBase + 75, scale: 0.9, variant: 'crimson', season });
+      plum.group.position.set(3.05, 0, 1.85);
+      rotatedGroup.add(pine.group, plum.group);
+      swayTargets.push(pine.sway, plum.sway);
+
+      const sl = createStoneLantern(mats, tex, { withLight: true, tileKey: key, isOn: lightsOn });
+      sl.group.position.set(-2.35, 0, 2.35);
+      rotatedGroup.add(sl.group);
+      lanterns.push(sl.anim);
+
+      waypoints.push(toWorldWaypoint(new THREE.Vector3(0.4, 0, 3.85), rotRad, group.position, 'pond'));
+      break;
+    }
+
+    case 'imperial_kitchen': {
+      // 暖灶茶寮「煮雪」：精巧茶屋＋煙囪暖白炊煙＋門前紅泥小火爐
+      addSeamlessBaseSlab(contentGroup, mats, key, 'brick', neighbors);
+      for (const dir of openDirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 2.3, style: 'brick', withCurbs: true });
+      }
+
+      const hut = createImperialHall(mats, tex, {
+        width: 3.9,
+        depth: 2.8,
+        wallHeight: 1.95,
+        roofHeight: 1.38,
+        plaqueText: '煮雪',
+        tileType: 'green',
+        bays: 2,
+        tileKey: key,
+        lightsOn,
+        withInteriorLight: true,
+      });
+      hut.group.position.set(-0.35, 0, -1.2);
+      rotatedGroup.add(hut.group);
+      lanterns.push(...hut.lanterns);
+      windowMats.push(...hut.windowMats);
+
+      // 青磚小煙囪（源源不斷冒出溫馨炊煙！）
+      const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.35, 0.52), mats.brickSnow);
+      chimney.position.set(1.1, 3.45, -1.65);
+      chimney.castShadow = true;
+      const chimCap = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.14, 0.68), mats.marble);
+      chimCap.position.set(1.1, 4.14, -1.65);
+      rotatedGroup.add(chimney, chimCap);
+      pushRotatedSmoke(new THREE.Vector3(1.1, 4.28, -1.65));
+
+      // 門前紅泥小火爐＋茶壺＋石凳
+      const stove = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.36, 0.42, 10),
+        new THREE.MeshStandardMaterial({ color: '#7a3528', roughness: 0.85 })
+      );
+      stove.position.set(1.85, 0.21, 2.25);
+      stove.userData = { kind: 'incense' };
+      const fire = new THREE.Mesh(
+        new THREE.CircleGeometry(0.24, 10),
+        new THREE.MeshBasicMaterial({ color: '#ff7d26' })
+      );
+      fire.rotation.x = -Math.PI / 2;
+      fire.position.set(1.85, 0.43, 2.25);
+      const kettle = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), mats.bronze);
+      kettle.position.set(1.85, 0.54, 2.25);
+      rotatedGroup.add(stove, fire, kettle);
+      pushRotatedSmoke(new THREE.Vector3(1.85, 0.72, 2.25));
+
+      const fPool = createGroundGlowPool(tex, 1.6, '#ff8b33', lightsOn ? 0.34 : 0);
+      fPool.position.set(1.85, 0.06, 2.25);
+      rotatedGroup.add(fPool);
+      lanterns[0].groundPool = fPool;
+      lanterns[0].basePoolOpacity = 0.34;
+
+      const plum = createPlumTree(mats, { seed: seedBase + 81, scale: 0.9, variant: 'white', season });
+      plum.group.position.set(-3.1, 0, 2.45);
+      rotatedGroup.add(plum.group);
+      swayTargets.push(plum.sway);
+
+      waypoints.push(toWorldWaypoint(new THREE.Vector3(0.4, 0, 2.75), rotRad, group.position, 'eaves'));
+      break;
+    }
+
+    case 'opera_stage': {
+      // 暢音戲樓「暢音閣」：仿故宮雙層大戲台，點擊可奏古典五聲雅樂！
+      addSeamlessBaseSlab(contentGroup, mats, key, 'brick', neighbors);
+      for (const dir of openDirs) {
+        addRoadArm(contentGroup, mats, key, dir, { startDist: 3.1, style: 'marble', withCurbs: false });
+      }
+
+      const stageH = 0.92;
+      const stageBase = new THREE.Mesh(new THREE.BoxGeometry(6.0, stageH, 4.8), mats.marble);
+      stageBase.position.set(0, stageH * 0.5, -0.75);
+      stageBase.castShadow = true;
+      stageBase.receiveShadow = true;
+      stageBase.userData = { kind: 'opera' };
+      rotatedGroup.add(stageBase);
+
+      // 暖色木質戲台地板
+      const stageFloor = new THREE.Mesh(
+        new THREE.BoxGeometry(5.5, 0.08, 4.3),
+        new THREE.MeshStandardMaterial({ color: '#6e3626', roughness: 0.48 })
+      );
+      stageFloor.position.set(0, stageH + 0.02, -0.75);
+      stageFloor.userData = { kind: 'opera' };
+      rotatedGroup.add(stageFloor);
+
+      // 後台紅金屏風布幕（發光柔和金韻）
+      const backCurtain = new THREE.Mesh(
+        new THREE.BoxGeometry(4.6, 2.45, 0.32),
+        new THREE.MeshStandardMaterial({
+          color: '#8f1e1a',
+          emissive: new THREE.Color('#6b1f12'),
+          emissiveIntensity: lightsOn ? 0.65 : 0.05,
+          roughness: 0.6,
+        })
+      );
+      backCurtain.position.set(0, stageH + 1.25, -2.45);
+      backCurtain.userData = { kind: 'opera' };
+      rotatedGroup.add(backCurtain);
+      const goldFrame = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.55, 0.08), mats.gold);
+      goldFrame.position.set(0, stageH + 1.4, -2.26);
+      goldFrame.userData = { kind: 'opera' };
+      rotatedGroup.add(goldFrame);
+
+      // 四根開放式朱紅前柱（保留三面看戲視線）
+      const colH = 2.65;
+      for (const cx of [-2.45, 2.45]) {
+        for (const cz of [-2.45, 1.05]) {
+          const col = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.14, colH, 8), mats.woodPillar);
+          col.position.set(cx, stageH + colH * 0.5, cz);
+          col.castShadow = true;
+          rotatedGroup.add(col);
+        }
+      }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.36, 4.0), mats.eavePainting);
+      beam.position.set(0, stageH + colH - 0.1, -0.7);
+      rotatedGroup.add(beam);
+
+      const plqTex = tex.getPlaqueTexture('暢音閣');
+      const plqMat = new THREE.MeshStandardMaterial({
+        map: plqTex,
+        emissive: new THREE.Color('#ffd37a'),
+        emissiveMap: plqTex,
+        emissiveIntensity: lightsOn ? 0.52 : 0.08,
+        roughness: 0.28,
+      });
+      windowMats.push(plqMat);
+      const plq = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.54, 0.1), plqMat);
+      plq.position.set(0, stageH + colH - 0.3, 1.38);
+      plq.rotation.x = 0.2;
+      rotatedGroup.add(plq);
+
+      // 雙層黃琉璃戲樓大頂
+      const r1 = createCurvedImperialRoof(mats, {
+        width: 7.4,
+        depth: 5.8,
+        ridgeWidth: 4.8,
+        height: 1.05,
+        flare: 0.42,
+        tileType: 'yellow',
+        snowCap: true,
+      });
+      r1.position.set(0, stageH + colH + 0.08, -0.7);
+      rotatedGroup.add(r1);
+
+      const uWall = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.25, 2.8), mats.redWall);
+      uWall.position.set(0, stageH + colH + 1.35, -0.7);
+      rotatedGroup.add(uWall);
+
+      const r2 = createCurvedImperialRoof(mats, {
+        width: 5.4,
+        depth: 4.2,
+        ridgeWidth: 3.4,
+        height: 1.48,
+        flare: 0.4,
+        tileType: 'yellow',
+        snowCap: true,
+      });
+      r2.position.set(0, stageH + colH + 1.98, -0.7);
+      rotatedGroup.add(r2);
+
+      // 戲台前簷連串紅宮燈＋雙大宮燈
+      const gar = createLanternGarland(mats, 4.8, 7, lightsOn);
+      gar.group.position.set(0, stageH + colH - 0.22, 1.08);
+      rotatedGroup.add(gar.group);
+      garlandMats.push(...gar.matsList);
+
+      for (const dir of [-1, 1]) {
+        const lan = createPalaceLantern(mats, tex, {
+          scale: 0.96,
+          withLight: dir === -1,
+          lightIntensity: 5.8,
+          tileKey: key,
+          isOn: lightsOn,
+          phase: dir * 1.2,
+        });
+        lan.group.position.set(dir * 2.15, stageH + colH - 0.14, 1.15);
+        rotatedGroup.add(lan.group);
+        lanterns.push(lan.anim);
+      }
+      const sPool = createGroundGlowPool(tex, 4.0, '#ff9a38', lightsOn ? 0.5 : 0);
+      sPool.position.set(0, stageH + 0.08, -0.5);
+      rotatedGroup.add(sPool);
+      lanterns[0].groundPool = sPool;
+      lanterns[0].basePoolOpacity = 0.5;
+
+      // 台前觀戲石桌雙凳
+      for (const tx of [-1.7, 1.7]) {
+        const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.42, 0.08, 8), mats.marble);
+        tbl.position.set(tx, 0.52, 3.05);
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 0.48, 8), mats.marble);
+        leg.position.set(tx, 0.24, 3.05);
+        rotatedGroup.add(tbl, leg);
+      }
+
+      waypoints.push(
+        toWorldWaypoint(new THREE.Vector3(0, 0, 3.35), rotRad, group.position, 'lantern'),
+        toWorldWaypoint(new THREE.Vector3(-2.4, 0, 3.1), rotRad, group.position, 'idle')
+      );
+      break;
+    }
   }
 
   if (animateReveal) {
@@ -1955,6 +2377,7 @@ export function buildTileInstance(
   return {
     key,
     neighborSig: neighbors.signature,
+    builtSeason: season,
     record,
     group,
     contentGroup,
@@ -1962,6 +2385,8 @@ export function buildTileInstance(
     windowMats,
     swayTargets,
     waterMats,
+    waterfallMats,
+    orbitLanterns,
     koiList,
     smokeAnchors,
     plumAnchors,
@@ -1972,6 +2397,7 @@ export function buildTileInstance(
     revealProgress: animateReveal ? 0 : 1,
     dispose: () => {
       for (const wm of waterMats) wm.dispose();
+      for (const wfm of waterfallMats) wfm.dispose();
       for (const m of windowMats) m.dispose();
       for (const gm of garlandMats) gm.dispose();
       for (const l of lanterns) {

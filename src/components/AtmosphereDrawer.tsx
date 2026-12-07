@@ -1,7 +1,10 @@
+import { Lightbulb, LightbulbOff } from 'lucide-react';
+import { SEASON_LABELS } from '../data/modules';
 import type {
   AudioSettings,
   PalaceSettings,
   QualityPreset,
+  Season,
   SnowIntensity,
   TimeOfDay,
 } from '../types/palace';
@@ -11,19 +14,16 @@ interface AtmosphereDrawerProps {
   fps: number | null;
   onUpdateSettings: (patch: Partial<PalaceSettings>) => void;
   onUpdateAudio: (patch: Partial<AudioSettings>) => void;
+  onSetAllLights: (on: boolean) => void;
 }
 
+const SEASON_OPTIONS: Season[] = ['winter', 'spring', 'summer', 'autumn'];
+
 const TIME_OPTIONS: Array<{ id: TimeOfDay; label: string }> = [
-  { id: 'night', label: '雪夜' },
+  { id: 'night', label: '靜夜' },
   { id: 'dawn', label: '拂曉' },
   { id: 'day', label: '晴晝' },
-  { id: 'dusk', label: '暮雪' },
-];
-
-const SNOW_OPTIONS: Array<{ id: SnowIntensity; label: string }> = [
-  { id: 'calm', label: '停雪' },
-  { id: 'light', label: '微雪' },
-  { id: 'heavy', label: '大雪' },
+  { id: 'dusk', label: '暮色' },
 ];
 
 const QUALITY_OPTIONS: Array<{ id: QualityPreset; label: string }> = [
@@ -37,11 +37,19 @@ export function AtmosphereDrawer({
   fps,
   onUpdateSettings,
   onUpdateAudio,
+  onSetAllLights,
 }: AtmosphereDrawerProps) {
+  const sMeta = SEASON_LABELS[settings.season];
+  const weatherOptions: Array<{ id: SnowIntensity; label: string }> = [
+    { id: 'calm', label: sMeta.weatherLevels[0] },
+    { id: 'light', label: sMeta.weatherLevels[1] },
+    { id: 'heavy', label: sMeta.weatherLevels[2] },
+  ];
+
   const sliders: Array<{ key: keyof Omit<AudioSettings, 'enabled'>; label: string }> = [
     { key: 'master', label: '總音量' },
-    { key: 'wind', label: '簷下冬風' },
-    { key: 'snow', label: '落雪沙沙' },
+    { key: 'wind', label: '簷下微風' },
+    { key: 'snow', label: settings.season === 'summer' ? '簷下雨聲' : '落雪沙沙' },
     { key: 'guqin', label: '遠處古琴' },
     { key: 'chime', label: '銅鈴微響' },
     { key: 'sfx', label: '互動音效' },
@@ -51,7 +59,26 @@ export function AtmosphereDrawer({
     <aside className="drawer-right glass-panel-strong" aria-label="天時與音景面板">
       <div className="drawer-section">
         <div className="drawer-label">
-          <span>冬日時辰</span>
+          <span>四時流轉</span>
+          <span className="drawer-sub">{sMeta.name}</span>
+        </div>
+        <div className="chip-grid">
+          {SEASON_OPTIONS.map((sid) => (
+            <button
+              key={sid}
+              type="button"
+              className={`chip-btn ${settings.season === sid ? 'active' : ''}`}
+              onClick={() => onUpdateSettings({ season: sid })}
+            >
+              {SEASON_LABELS[sid].name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="drawer-section">
+        <div className="drawer-label">
+          <span>時辰光影</span>
           <span className="drawer-sub">{settings.syncRealTime ? '隨現實流轉' : '手動定格'}</span>
         </div>
         <div className="chip-grid">
@@ -74,15 +101,27 @@ export function AtmosphereDrawer({
             onChange={(e) => onUpdateSettings({ syncRealTime: e.target.checked })}
           />
         </label>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 2 }}>
+          <button type="button" className="mini-btn" style={{ justifyContent: 'center' }} onClick={() => onSetAllLights(true)}>
+            <Lightbulb size={12} />
+            <span>全城掌燈</span>
+          </button>
+          <button type="button" className="mini-btn" style={{ justifyContent: 'center' }} onClick={() => onSetAllLights(false)}>
+            <LightbulbOff size={12} />
+            <span>全城熄燈</span>
+          </button>
+        </div>
       </div>
 
       <div className="drawer-section">
         <div className="drawer-label">
-          <span>落雪大小</span>
-          <span className="drawer-sub">大雪時小宮女會撐傘</span>
+          <span>{sMeta.weatherLabel}</span>
+          <span className="drawer-sub">
+            {settings.season === 'summer' ? '下雨時會撐紅傘' : settings.season === 'winter' ? '大雪時會撐紅傘' : '隨風輕舞'}
+          </span>
         </div>
         <div className="chip-grid cols-3">
-          {SNOW_OPTIONS.map((opt) => (
+          {weatherOptions.map((opt) => (
             <button
               key={opt.id}
               type="button"
@@ -97,7 +136,7 @@ export function AtmosphereDrawer({
 
       <div className="drawer-section">
         <div className="drawer-label">
-          <span>冬夜音景</span>
+          <span>宮廷音景</span>
           <span className="drawer-sub">{settings.audio.enabled ? '聆聽中' : '已靜音'}</span>
         </div>
         {sliders.map(({ key, label }) => {
@@ -157,7 +196,7 @@ export function AtmosphereDrawer({
           />
         </label>
         <label className="toggle-row">
-          <span>御貓陪伴（橘圓／雪團）</span>
+          <span>御貓陪伴（橘圓／雪團／墨玉）</span>
           <input
             type="checkbox"
             checked={settings.catsEnabled}

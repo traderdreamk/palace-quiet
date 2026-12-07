@@ -5,6 +5,7 @@ import type { TileWaypoint } from './tileFactory';
 interface CatInstance {
   id: string;
   name: string;
+  unlockAt: number;
   petLines: string[];
   group: THREE.Group;
   bodyPivot: THREE.Group;
@@ -30,7 +31,7 @@ function buildCatMesh(profile: (typeof CAT_PROFILES)[number]): {
   const furMat = new THREE.MeshStandardMaterial({ color: profile.furColor, roughness: 0.88 });
   const bellyMat = new THREE.MeshStandardMaterial({ color: profile.bellyColor, roughness: 0.92 });
   const earInnerMat = new THREE.MeshBasicMaterial({ color: '#f2a2a8' });
-  const eyeMat = new THREE.MeshBasicMaterial({ color: '#1b1615' });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: profile.id === 'moyu' ? '#f5cb52' : '#1b1615' });
   const collarMat = new THREE.MeshStandardMaterial({ color: profile.collarColor, roughness: 0.55 });
   const bellMat = new THREE.MeshStandardMaterial({
     color: '#f2c75b',
@@ -142,11 +143,12 @@ export class PalaceCatManager {
   constructor() {
     CAT_PROFILES.forEach((profile, idx) => {
       const built = buildCatMesh(profile);
-      built.group.position.set(idx === 0 ? -1.1 : 2.1, 0, idx === 0 ? 2.2 : 1.7);
+      built.group.position.set(idx === 0 ? -1.1 : idx === 1 ? 2.1 : -2.2, 0, idx === 0 ? 2.2 : idx === 1 ? 1.7 : -1.5);
       this.group.add(built.group);
       this.cats.push({
         id: profile.id,
         name: profile.name,
+        unlockAt: profile.unlockAt,
         petLines: profile.petLines,
         ...built,
         state: idx === 0 ? 'sit' : 'nap',
@@ -168,7 +170,8 @@ export class PalaceCatManager {
   private syncVisibility(): void {
     this.cats.forEach((cat, idx) => {
       // 橘圓常駐陪伴；闢滿 6 境後迎來第二隻白貓「雪團」
-      cat.group.visible = this.enabled && (idx === 0 || this.unlockedTileCount >= 6);
+      cat.group.visible = this.enabled && this.unlockedTileCount >= cat.unlockAt;
+      void idx;
     });
   }
 

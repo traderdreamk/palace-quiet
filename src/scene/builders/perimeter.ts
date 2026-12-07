@@ -415,7 +415,7 @@ export function createPalacePerimeter(
   group.add(northGate);
 
   // 6. 環城翡翠護城河（筒子河）四條水帶 + 漢白玉堤岸
-  const moatWaterMat = createWaterMaterial();
+  const moatWaterMat = createWaterMaterial(true);
   moatWaterMat.uniforms.uLanternGlow.value = 0.85;
   waterMats.push(moatWaterMat);
 
@@ -429,7 +429,7 @@ export function createPalacePerimeter(
   for (const [mx, mz, mw, md] of moatBands) {
     const bed = new THREE.Mesh(
       new THREE.PlaneGeometry(mw, md),
-      new THREE.MeshBasicMaterial({ color: '#144d5c' })
+      new THREE.MeshBasicMaterial({ color: '#092630' })
     );
     bed.rotation.x = -Math.PI / 2;
     bed.position.set(mx, -0.58, mz);

@@ -152,6 +152,38 @@ function buildCompanionMesh(def: CompanionDefinition, tex: TextureLibrary): {
     glowSprite.scale.set(0.95, 0.95, 1);
     glowSprite.position.copy(bulb.position);
     bodyPivot.add(cap, plume, stick, bulb, glowSprite);
+  } else if (def.id === 'teaboy') {
+    // 雙小髻＋青瓷茶盤茶壺
+    for (const d of [-1, 1]) {
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 5), hairMat);
+      b.position.set(d * 0.14, 1.15, 0);
+      bodyPivot.add(b);
+    }
+    const tray = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.16, 0.03, 10),
+      new THREE.MeshStandardMaterial({ color: '#5c3824', roughness: 0.6 })
+    );
+    tray.position.set(0, 0.64, 0.28);
+    const pot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.068, 7, 6),
+      new THREE.MeshStandardMaterial({ color: '#8ab8ad', roughness: 0.28 })
+    );
+    pot.position.set(0, 0.71, 0.28);
+    bodyPivot.add(tray, pot);
+  } else if (def.id === 'painter') {
+    // 文士方巾＋背後畫卷筒
+    const hat = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.14, 0.24),
+      new THREE.MeshStandardMaterial({ color: '#243447', roughness: 0.6 })
+    );
+    hat.position.y = 1.2;
+    const scroll = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.06, 0.56, 8),
+      new THREE.MeshStandardMaterial({ color: '#e6d8bd', roughness: 0.75 })
+    );
+    scroll.position.set(0, 0.78, -0.2);
+    scroll.rotation.z = 0.45;
+    bodyPivot.add(hat, scroll);
   }
 
   const hit = new THREE.Mesh(

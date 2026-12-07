@@ -256,6 +256,126 @@ export const PALACE_EVENTS: PalaceEvent[] = [
       },
     ],
   },
+  {
+    id: 'opera_score',
+    title: '暢音閣殘譜',
+    seasonTag: '雅樂',
+    body: '整理戲樓木箱時，發現半卷工尺譜，墨跡依舊清秀，譜末小字批註著：「宜雪夜微醺時慢彈」。',
+    choices: [
+      {
+        label: '交由清商試奏一段',
+        outcome: '幾個清越的五聲泛音散進夜空，連屋簷的風鈴都彷彿跟著輕和。',
+        candleGain: 9,
+        warmthGain: 3,
+      },
+      {
+        label: '小心裝裱收進靜閣',
+        outcome: '留給某個更安靜的夜晚，再慢慢把剩下的半段旋律補齊。',
+        candleGain: 8,
+        warmthGain: 2,
+      },
+    ],
+  },
+  {
+    id: 'summer_firefly',
+    title: '雨後流螢入窗',
+    seasonTag: '夏韻',
+    body: '細雨剛歇，兩三點淡青綠的螢火從竹林深處飄了過來，在茜紗窗格前停了片刻，又晃晃悠悠飛往荷花池。',
+    choices: [
+      {
+        label: '輕輕推開半扇窗看牠們',
+        outcome: '微涼的泥土與荷葉清香撲面而來，心口積了一天的悶熱瞬間散開。',
+        candleGain: 8,
+        warmthGain: 3,
+      },
+      {
+        label: '隔著窗紙靜賞微光',
+        outcome: '室內暖橘燭火，窗外點點青螢，像兩個互不打擾的溫柔夢境。',
+        candleGain: 7,
+        warmthGain: 3,
+      },
+    ],
+  },
+  {
+    id: 'ginkgo_letter',
+    title: '金杏落階',
+    seasonTag: '秋意',
+    body: '一陣清風捲起十幾片扇形銀杏葉，不偏不倚排在漢白玉台階上，像秋天悄悄遞進宮門的一封金色小箋。',
+    choices: [
+      {
+        label: '挑最圓潤的一片夾進手札',
+        outcome: '葉脈在燈光下透明得像金絲，替今年留下一抹明亮的記號。',
+        candleGain: 7,
+        warmthGain: 3,
+      },
+      {
+        label: '讓小貓去追著落葉玩',
+        outcome: '橘圓與墨玉撲來撲去忙得不亦樂乎，最後各自抱著一片葉子打盹。',
+        candleGain: 8,
+        warmthGain: 4,
+      },
+    ],
+  },
+  {
+    id: 'begonia_rain',
+    title: '海棠春雨',
+    seasonTag: '春光',
+    body: '春日細風吹過花苑，粉白海棠瓣像一場不冷的雪，輕輕落在石桌未喝完的青瓷茶盞裡。',
+    choices: [
+      {
+        label: '連著花香一併抿一口',
+        outcome: '茶湯微甘，彷彿把整座皇城的春天都輕輕含進了嘴裡。',
+        candleGain: 8,
+        warmthGain: 3,
+      },
+      {
+        label: '替茶盞留影再賞半刻',
+        outcome: '花瓣貼著瓷緣緩緩旋轉，這份閒適千金難換。',
+        candleGain: 7,
+        warmthGain: 2,
+      },
+    ],
+  },
+  {
+    id: 'roasted_orange',
+    title: '炭爐烤蜜橘',
+    seasonTag: '煙火',
+    body: '茶寮小爐上的紅泥壺剛冒泡，炭灰邊烤著幾顆微微焦香的蜜橘，整個偏院都飄滿暖烘烘的甜味。',
+    choices: [
+      {
+        label: '剝開分一半給小宮女',
+        outcome: '她笑著雙手接過，說指尖一路暖到心底，今晚守夜一點都不累了。',
+        candleGain: 7,
+        warmthGain: 4,
+      },
+      {
+        label: '捧在掌心當暖手爐',
+        outcome: '溫熱的果皮散著淡淡柑橘精油香，呼吸不自覺慢了下來。',
+        candleGain: 8,
+        warmthGain: 2,
+      },
+    ],
+  },
+  {
+    id: 'waterfall_rainbow',
+    title: '飛瀑碎虹',
+    seasonTag: '奇景',
+    body: '斜陽穿過飛簷角，剛好落在疊石飛瀑濺起的細微水霧上，映出一道只有掌心大小、轉瞬即逝的淡淡霓虹。',
+    choices: [
+      {
+        label: '微笑著把這一幕記在心裡',
+        outcome: '越是短暫的美好，越不需要抓緊，遇見本身就足夠幸運。',
+        candleGain: 10,
+        warmthGain: 3,
+      },
+      {
+        label: '呼喚小宮女一同來看',
+        outcome: '她提著裙擺小跑過來，剛好趕上最後一縷七彩微光消散在碧潭裡。',
+        candleGain: 8,
+        warmthGain: 4,
+      },
+    ],
+  }
 ];
 
 export function pickNextEvent(state: PalaceSaveState): PalaceEvent {

@@ -1,5 +1,6 @@
 import { BASE_GRID_RADIUS, EXPANDED_GRID_RADIUS, MODULES } from '../data/modules';
 import type {
+  BlueprintSlot,
   CompanionId,
   JournalEntry,
   LanternColor,
@@ -8,6 +9,7 @@ import type {
   PalaceSaveState,
   PalaceSettings,
   QualityPreset,
+  Season,
   SelectedPlot,
   TileRecord,
   TileRotation,
@@ -16,7 +18,7 @@ import type {
 } from '../types/palace';
 
 export const SAVE_STORAGE_KEY = 'rumeng_palace_save_v1';
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 export const STARTING_CANDLES = 24;
 export const DAILY_VISIT_BONUS = 12;
 export const MAX_OFFLINE_MINUTES = 480; // 離線最多累積 8 小時靜氣
@@ -24,7 +26,8 @@ export const REMODEL_DISCOUNT = 0.5;
 export const EXPAND_GRID_COST = 80; // 5x5 -> 7x7 御旨擴疆費用（沙盒模式下免費）
 export const MAX_WISHES = 60;
 
-const VALID_COMPANIONS: CompanionId[] = ['gardener', 'musician', 'guard'];
+const VALID_COMPANIONS: CompanionId[] = ['gardener', 'musician', 'guard', 'teaboy', 'painter'];
+const VALID_SEASONS: Season[] = ['winter', 'spring', 'summer', 'autumn'];
 const VALID_LANTERN_COLORS: LanternColor[] = ['amber', 'crimson', 'jade'];
 
 export function tileKey(gx: number, gz: number): string {
@@ -112,6 +115,7 @@ export function resolveTimeOfDayFromClock(nowMs = Date.now()): TimeOfDay {
 
 export function createDefaultSettings(): PalaceSettings {
   return {
+    season: 'winter',
     timeOfDay: 'night',
     syncRealTime: false,
     snow: 'light',
@@ -140,6 +144,7 @@ export function createInitialState(nowMs = Date.now()): PalaceSaveState {
     palaceName: '入夢',
     maidName: '晚晴',
     warmth: 1,
+    focusMinutes: 0,
     expandedGrid: false,
     candles: STARTING_CANDLES,
     totalCandlesEarned: STARTING_CANDLES,
@@ -161,6 +166,7 @@ export function createInitialState(nowMs = Date.now()): PalaceSaveState {
     journal: [],
     wishes: [],
     seenDialogueIds: [],
+    blueprints: {},
     settings: createDefaultSettings(),
   };
 }
@@ -472,6 +478,76 @@ export function renameMaidRecord(state: PalaceSaveState, name: string): PalaceSa
   return { ...state, maidName: clean };
 }
 
+export function setAllTileLights(state: PalaceSaveState, lightsOn: boolean): PalaceSaveState {
+  const nextTiles: Record<string, TileRecord> = {};
+  for (const [k, t] of Object.entries(state.tiles)) {
+    nextTiles[k] = { ...t, lightsOn };
+  }
+  return { ...state, tiles: nextTiles };
+}
+
+export function saveBlueprintSlot(
+  state: PalaceSaveState,
+  slotId: BlueprintSlot['id'],
+  label: string,
+  nowMs = Date.now()
+): PalaceSaveState {
+  const clonedTiles: Record<string, TileRecord> = {};
+  for (const [k, t] of Object.entries(state.tiles)) {
+    clonedTiles[k] = { ...t };
+  }
+  const slot: BlueprintSlot = {
+    id: slotId,
+    label: label.trim().slice(0, 12) || slotId,
+    savedAt: nowMs,
+    dateLabel: getLocalDateString(nowMs),
+    tileCount: Object.keys(clonedTiles).length,
+    expandedGrid: state.expandedGrid,
+    tiles: clonedTiles,
+  };
+  return {
+    ...state,
+    lastSavedAt: nowMs,
+    blueprints: {
+      ...state.blueprints,
+      [slotId]: slot,
+    },
+  };
+}
+
+export function loadBlueprintSlot(
+  state: PalaceSaveState,
+  slotId: BlueprintSlot['id'],
+  nowMs = Date.now()
+): PalaceSaveState {
+  const slot = state.blueprints[slotId];
+  if (!slot || !slot.tiles['0,0']) return state;
+  const restoredTiles: Record<string, TileRecord> = {};
+  for (const [k, t] of Object.entries(slot.tiles)) {
+    if (t.moduleId in MODULES) {
+      restoredTiles[k] = { ...t };
+    }
+  }
+  return {
+    ...state,
+    expandedGrid: slot.expandedGrid || state.expandedGrid,
+    tiles: restoredTiles,
+    lastSavedAt: nowMs,
+  };
+}
+
+export function recordFocusSession(
+  state: PalaceSaveState,
+  minutes: number,
+  candleReward: number
+): PalaceSaveState {
+  return {
+    ...addCandles(state, candleReward),
+    focusMinutes: state.focusMinutes + Math.max(1, Math.round(minutes)),
+    warmth: state.warmth + 2,
+  };
+}
+
 export function applyOfflineProgress(
   state: PalaceSaveState,
   nowMs = Date.now()
@@ -605,6 +681,10 @@ export function parseSaveJson(raw: string): PalaceSaveState | null {
         typeof parsed.warmth === 'number' && Number.isFinite(parsed.warmth) && parsed.warmth >= 0
           ? Math.floor(parsed.warmth)
           : 1,
+      focusMinutes:
+        typeof parsed.focusMinutes === 'number' && Number.isFinite(parsed.focusMinutes) && parsed.focusMinutes >= 0
+          ? Math.floor(parsed.focusMinutes)
+          : 0,
       expandedGrid: hasOuterTile,
       candles:
         typeof parsed.candles === 'number' && Number.isFinite(parsed.candles) && parsed.candles >= 0
@@ -629,7 +709,12 @@ export function parseSaveJson(raw: string): PalaceSaveState | null {
       journal,
       wishes,
       seenDialogueIds,
+      blueprints:
+        parsed.blueprints && typeof parsed.blueprints === 'object'
+          ? (parsed.blueprints as PalaceSaveState['blueprints'])
+          : {},
       settings: {
+        season: s.season && VALID_SEASONS.includes(s.season) ? s.season : 'winter',
         timeOfDay:
           s.timeOfDay && ['night', 'dawn', 'day', 'dusk'].includes(s.timeOfDay)
             ? s.timeOfDay

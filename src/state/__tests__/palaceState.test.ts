@@ -4,6 +4,10 @@ import {
   applyBuildModule,
   deleteWishLantern,
   expandPalaceGrid,
+  loadBlueprintSlot,
+  recordFocusSession,
+  saveBlueprintSlot,
+  setAllTileLights,
   recordJournalEvent,
   renameMaidRecord,
   toggleCompanionRecord,
@@ -182,5 +186,44 @@ describe('palaceState core rules', () => {
     expect(s.activeCompanions).toEqual(['musician']);
     s = toggleCompanionRecord(s, 'musician');
     expect(s.activeCompanions).toEqual([]);
+  });
+
+  it('saves/loads blueprint snapshots, toggles all lights, and records focus sessions', () => {
+    let s = { ...createInitialState(), candles: 300 };
+    s = applyBuildModule(s, 1, 0, 'opera_stage').state; // locked by count gate
+    expect(s.tiles['1,0']).toBeUndefined();
+    s = applyBuildModule(s, 1, 0, 'imperial_kitchen').state;
+    s = saveBlueprintSlot(s, 'slot_a', '甲卷・測試');
+    expect(s.blueprints.slot_a?.tileCount).toBe(2);
+
+    s = applyBuildModule(s, 0, 1, 'floating_lotus').state;
+    expect(getUnlockedCount(s)).toBe(3);
+
+    s = loadBlueprintSlot(s, 'slot_a');
+    expect(getUnlockedCount(s)).toBe(2);
+    expect(s.tiles['1,0']?.moduleId).toBe('imperial_kitchen');
+
+    s = setAllTileLights(s, false);
+    expect(s.tiles['0,0']?.lightsOn).toBe(false);
+    expect(s.tiles['1,0']?.lightsOn).toBe(false);
+
+    s = recordFocusSession(s, 25, 30);
+    expect(s.focusMinutes).toBe(25);
+  });
+
+  it('migrates v0.3 saves cleanly with default winter season and empty blueprints', () => {
+    const restored = parseSaveJson(
+      JSON.stringify({
+        version: 3,
+        palaceName: '入夢',
+        maidName: '晚晴',
+        candles: 40,
+        tiles: { '0,0': { gx: 0, gz: 0, moduleId: 'main_courtyard', rotation: 0, lightsOn: true } },
+        settings: { timeOfDay: 'dusk', snow: 'light', quality: 'ultra', bloom: false },
+      })
+    );
+    expect(restored?.settings.season).toBe('winter');
+    expect(restored?.focusMinutes).toBe(0);
+    expect(restored?.blueprints).toEqual({});
   });
 });

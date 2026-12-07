@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { Season } from '../../types/palace';
+import { SEASON_PALETTES } from '../lighting';
 import type { MaterialLibrary } from './architecture';
 
 export interface SwayTarget {
@@ -28,9 +30,9 @@ function makeRng(seed: number): () => number {
 /** 虬枝冬梅（紅梅／白梅，枝頭覆雪與細碎花苞） */
 export function createPlumTree(
   mats: MaterialLibrary,
-  options: { seed?: number; scale?: number; variant?: 'crimson' | 'white' } = {}
+  options: { seed?: number; scale?: number; variant?: 'crimson' | 'white'; season?: Season } = {}
 ): { group: THREE.Group; sway: SwayTarget } {
-  const { seed = 1, scale = 1, variant = 'crimson' } = options;
+  const { seed = 1, scale = 1, variant = 'crimson', season = 'winter' } = options;
   const rnd = makeRng(seed);
   const group = new THREE.Group();
   const pivot = new THREE.Group();
@@ -42,17 +44,15 @@ export function createPlumTree(
     metalness: 0.02,
   });
 
-  const blossomPalette =
-    variant === 'white'
-      ? ['#fff5f7', '#fbe6ec', '#f3cbd6']
-      : ['#c9354d', '#e25c70', '#f499a8', '#b5283d'];
+  const sp = SEASON_PALETTES[season];
+  const blossomPalette = variant === 'white' ? sp.treeSecondary : sp.treePrimary;
   const blossomMats = blossomPalette.map(
     (c) =>
       new THREE.MeshStandardMaterial({
         color: c,
-        emissive: new THREE.Color(variant === 'white' ? '#f5dbe2' : '#5e1420'),
-        emissiveIntensity: 0.22,
-        roughness: 0.65,
+        emissive: new THREE.Color(c),
+        emissiveIntensity: season === 'summer' ? 0.12 : 0.2,
+        roughness: 0.68,
       })
   );
 
@@ -99,7 +99,8 @@ export function createPlumTree(
         (rnd() - 0.35) * 0.28,
         (rnd() - 0.5) * 0.48
       );
-      const rad = 0.042 + rnd() * 0.056;
+      const sizeBoost = season === 'summer' ? 1.9 : season === 'autumn' ? 1.55 : season === 'spring' ? 1.3 : 1.0;
+      const rad = (0.045 + rnd() * 0.056) * sizeBoost;
       const mat = blossomMats[Math.floor(rnd() * blossomMats.length)];
       const bud = new THREE.Mesh(new THREE.SphereGeometry(rad, 5, 4), mat);
       bud.position.copy(pt).add(offset);
@@ -137,9 +138,9 @@ export function createPlumTree(
 /** 覆雪古松（中式層疊松針雲片＋厚實雪冠） */
 export function createSnowPine(
   mats: MaterialLibrary,
-  options: { seed?: number; scale?: number } = {}
+  options: { seed?: number; scale?: number; season?: Season } = {}
 ): { group: THREE.Group; sway: SwayTarget } {
-  const { seed = 7, scale = 1 } = options;
+  const { seed = 7, scale = 1, season = 'winter' } = options;
   const rnd = makeRng(seed);
   const group = new THREE.Group();
   const pivot = new THREE.Group();
@@ -147,7 +148,7 @@ export function createSnowPine(
 
   const barkMat = new THREE.MeshStandardMaterial({ color: '#3b2b23', roughness: 0.92 });
   const needleMat = new THREE.MeshStandardMaterial({
-    color: '#2b5f4e',
+    color: SEASON_PALETTES[season].pineColor,
     emissive: new THREE.Color('#0c211a'),
     emissiveIntensity: 0.25,
     roughness: 0.84,

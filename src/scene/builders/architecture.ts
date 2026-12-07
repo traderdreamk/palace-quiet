@@ -270,6 +270,7 @@ export function createCurvedImperialRoof(
     tileType?: 'yellow' | 'green';
     snowCap?: boolean;
     icicles?: boolean;
+    seamlessEnds?: boolean;
   }
 ): THREE.Group {
   const {
@@ -281,6 +282,7 @@ export function createCurvedImperialRoof(
     tileType = 'yellow',
     snowCap = true,
     icicles = false,
+    seamlessEnds = false,
   } = options;
 
   const group = new THREE.Group();
@@ -338,7 +340,8 @@ export function createCurvedImperialRoof(
     group.add(ridgeSnow);
   }
 
-  // 兩端吻獸（螭吻剪影）
+  // 兩端吻獸（連排無縫長廊略過端點吻獸與垂脊，屋脊一氣呵成）
+  if (!seamlessEnds)
   for (const dir of [-1, 1]) {
     const chiwen = new THREE.Group();
     const base = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.28, 0.16), mats.ridgeGold);
@@ -358,6 +361,7 @@ export function createCurvedImperialRoof(
     [-width * 0.5, -depth * 0.5],
     [width * 0.5, -depth * 0.5],
   ];
+  if (!seamlessEnds)
   for (const [cx, cz] of cornerCoords) {
     const start = new THREE.Vector3(Math.sign(cx) * ridgeWidth * 0.5, height + 0.11, 0);
     const mid = new THREE.Vector3(

@@ -1,12 +1,14 @@
+export type Season = 'winter' | 'spring' | 'summer' | 'autumn';
+
 export type TimeOfDay = 'night' | 'dawn' | 'day' | 'dusk';
 
 export type SnowIntensity = 'calm' | 'light' | 'heavy';
 
 export type QualityPreset = 'ultra' | 'high' | 'soft';
 
-export type CameraMode = 'overview' | 'follow';
+export type CameraMode = 'overview' | 'follow' | 'cruise';
 
-export type CompanionId = 'gardener' | 'musician' | 'guard';
+export type CompanionId = 'gardener' | 'musician' | 'guard' | 'teaboy' | 'painter';
 
 export type LanternColor = 'amber' | 'crimson' | 'jade';
 
@@ -19,28 +21,31 @@ export type ModuleId =
   | 'bamboo_grove'
   | 'pine_rockery'
   | 'snowman_yard'
+  | 'floating_lotus'
+  | 'rockery_waterfall'
   | 'corridor'
   | 'hex_pavilion'
+  | 'imperial_kitchen'
   | 'study_pavilion'
   | 'lotus_pond'
   | 'lantern_plaza'
   | 'side_hall'
+  | 'opera_stage'
   | 'bell_tower'
   | 'grand_hall';
 
-export type TileRotation = 0 | 1 | 2 | 3; // 0, 90, 180, 270 degrees
+export type TileRotation = 0 | 1 | 2 | 3;
 
 export interface TileRecord {
-  key: string; // `${gx},${gz}`
+  key: string;
   gx: number;
   gz: number;
   moduleId: ModuleId;
   rotation: TileRotation;
   lightsOn: boolean;
-  unlockedAt: number; // unix ms
+  unlockedAt: number;
 }
 
-/** 四鄰自動接路資訊（世界座標：北=-Z、南=+Z、東=+X、西=-X） */
 export interface NeighborMask {
   north: boolean;
   south: boolean;
@@ -58,8 +63,8 @@ export interface ModuleDefinition {
   name: string;
   subtitle: string;
   description: string;
-  cost: number; // 燭火
-  candlePerMin: number; // 被動靜氣產出加成
+  cost: number;
+  candlePerMin: number;
   category: 'core' | 'path' | 'garden' | 'architecture' | 'landmark';
   buildable: boolean;
   requiresUnlockedCount?: number;
@@ -82,25 +87,36 @@ export interface JournalEntry {
   dateLabel: string;
 }
 
+export interface BlueprintSlot {
+  id: 'slot_a' | 'slot_b' | 'slot_c';
+  label: string;
+  savedAt: number;
+  dateLabel: string;
+  tileCount: number;
+  expandedGrid: boolean;
+  tiles: Record<string, TileRecord>;
+}
+
 export interface AudioSettings {
   enabled: boolean;
-  master: number; // 0..1
-  wind: number; // 0..1
-  snow: number; // 0..1
-  guqin: number; // 0..1
-  chime: number; // 0..1
-  sfx: number; // 0..1
+  master: number;
+  wind: number;
+  snow: number;
+  guqin: number;
+  chime: number;
+  sfx: number;
 }
 
 export interface PalaceSettings {
+  season: Season;
   timeOfDay: TimeOfDay;
   syncRealTime: boolean;
-  snow: SnowIntensity;
+  snow: SnowIntensity; // 隨季節代表：雪勢 / 落花 / 雨勢 / 落葉
   quality: QualityPreset;
   bloom: boolean;
   showWhispers: boolean;
-  showPerimeter: boolean; // 是否顯示外紅牆、午門與護城河
-  catsEnabled: boolean; // 是否顯示宮貓陪伴
+  showPerimeter: boolean;
+  catsEnabled: boolean;
   sandboxMode: boolean;
   audio: AudioSettings;
 }
@@ -109,18 +125,20 @@ export interface PalaceSaveState {
   version: number;
   palaceName: string;
   maidName: string;
-  warmth: number; // 與小宮女的淡淡暖意／默契（純正向累積）
-  expandedGrid: boolean; // false = 5x5 (25 境), true = 7x7 (49 境)
+  warmth: number;
+  focusMinutes: number; // 累計靜心專注分鐘數
+  expandedGrid: boolean;
   candles: number;
   totalCandlesEarned: number;
   daysVisited: number;
-  lastVisitDate: string; // YYYY-MM-DD
-  lastSavedAt: number; // unix ms
+  lastVisitDate: string;
+  lastSavedAt: number;
   tiles: Record<string, TileRecord>;
-  activeCompanions: CompanionId[]; // 預設為空（純獨處），由玩家主動邀請或請回
-  journal: JournalEntry[]; // 已收錄的皇城微事件手札
-  wishes: WishLanternRecord[]; // 放飛過的孔明燈心願箋
+  activeCompanions: CompanionId[];
+  journal: JournalEntry[];
+  wishes: WishLanternRecord[];
   seenDialogueIds: string[];
+  blueprints: Partial<Record<BlueprintSlot['id'], BlueprintSlot>>;
   settings: PalaceSettings;
 }
 
@@ -144,6 +162,7 @@ export interface EngineCallbacks {
   onCatPet: (catName: string, message: string) => void;
   onCompanionClick: (name: string, line: string) => void;
   onSnowmanClick: () => void;
+  onOperaClick: () => void;
   onToggleTileLight: (key: string, lightsOn: boolean) => void;
   onBellRing: () => void;
   onIncenseTouch: () => void;

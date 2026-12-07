@@ -21,6 +21,7 @@ import type {
   LanternColor,
   PalaceSaveState,
   QualityPreset,
+  Season,
   SnowIntensity,
   TileRecord,
   TimeOfDay,
@@ -31,8 +32,8 @@ import { PalaceCatManager } from './builders/palaceCats';
 import { PalaceMaid } from './builders/palaceMaid';
 import { type BuiltPerimeter, createPalacePerimeter } from './builders/perimeter';
 import { buildTileInstance, type BuiltTileInstance, type TileWaypoint } from './builders/tileFactory';
-import { MOOD_CONFIGS } from './lighting';
-import { createMistTileMaterial, createSkyMaterial, createSnowMaterial } from './shaders';
+import { MOOD_CONFIGS, SEASON_PALETTES } from './lighting';
+import { createFireflyMaterial, createMistTileMaterial, createSkyMaterial, createSnowMaterial } from './shaders';
 import { createTextureLibrary, type TextureLibrary } from './textures';
 
 interface EphemeralParticle {
@@ -45,6 +46,14 @@ interface EphemeralParticle {
   baseOpacity: number;
   isRing?: boolean;
   spin?: number;
+  gravity?: number;
+}
+
+interface FireworkShell {
+  mesh: THREE.Sprite;
+  velY: number;
+  targetY: number;
+  colorHex: string;
 }
 
 interface RisingSkyLantern {
@@ -100,6 +109,7 @@ export class PalaceEngine {
   private readonly celestialMesh: THREE.Mesh;
   private readonly celestialGlow: THREE.Sprite;
   private readonly distantWorld: THREE.Group;
+  private seaMat!: THREE.MeshStandardMaterial;
 
   // 外城牆與護城河
   private perimeter: BuiltPerimeter | null = null;
@@ -110,6 +120,8 @@ export class PalaceEngine {
   private readonly snowFarMat: THREE.ShaderMaterial;
   private snowNearPts: THREE.Points;
   private snowFarPts: THREE.Points;
+  private readonly fireflyMat: THREE.ShaderMaterial;
+  private readonly fireflyPts: THREE.Points;
 
   // 地塊與迷霧
   private readonly tilesGroup = new THREE.Group();
@@ -128,6 +140,7 @@ export class PalaceEngine {
   // 特效粒子與升空孔明燈
   private readonly particles: EphemeralParticle[] = [];
   private readonly skyLanterns: RisingSkyLantern[] = [];
+  private readonly fireworkShells: FireworkShell[] = [];
   private smokeTimer = 0;
   private petalTimer = 0;
   private bellSwingAmp = 0;
@@ -135,6 +148,7 @@ export class PalaceEngine {
   private snowmanShakeAmp = 0;
   private lastWhisper = '';
   private lastMaidClickMs = 0;
+  private cruiseAngle = 0.72;
 
   // 狀態快取
   private currentState: PalaceSaveState;
@@ -144,6 +158,7 @@ export class PalaceEngine {
   private selectedKey: string | null = null;
   private hoveredMistKey: string | null = null;
   private useBloom = true;
+  private targetSeason: Season = 'winter';
   private targetTimeOfDay: TimeOfDay = 'night';
   private targetSnow: SnowIntensity = 'light';
   private currentLanternScale = 1.35;
@@ -171,6 +186,7 @@ export class PalaceEngine {
     this.callbacks = callbacks;
     this.currentState = initialState;
     this.quality = initialState.settings.quality;
+    this.targetSeason = initialState.settings.season;
     this.targetTimeOfDay = initialState.settings.timeOfDay;
     this.targetSnow = initialState.settings.snow;
     this.useBloom = initialState.settings.bloom;
@@ -292,6 +308,7 @@ export class PalaceEngine {
 
     // 預建 7×7 全部迷霧格位（外圈於 expandedGrid 時顯示）
     this.initMistSlots();
+    this.applySeasonMaterialsImmediate(this.targetSeason);
     this.syncTiles(initialState.tiles, initialState.expandedGrid, false);
     this.syncPerimeter(getGridRadius(initialState.expandedGrid), initialState.settings.showPerimeter);
 
@@ -318,6 +335,10 @@ export class PalaceEngine {
     this.snowFarPts = this.createSnowPoints(1550, this.snowFarMat, 0.55, 1.0);
     this.scene.add(this.snowNearPts, this.snowFarPts);
 
+    this.fireflyMat = createFireflyMaterial(this.tex.softGlowMap);
+    this.fireflyPts = this.createFireflyPoints(85, this.fireflyMat);
+    this.scene.add(this.fireflyPts);
+
     this.applyQuality(this.quality);
     this.applySnowUniforms(this.targetSnow);
 
@@ -332,14 +353,12 @@ export class PalaceEngine {
 
   private buildDistantHorizon(): THREE.Group {
     const g = new THREE.Group();
-    const sea = new THREE.Mesh(
-      new THREE.CircleGeometry(190, 48),
-      new THREE.MeshStandardMaterial({
-        color: '#213148',
-        roughness: 0.96,
-        metalness: 0.02,
-      })
-    );
+    this.seaMat = new THREE.MeshStandardMaterial({
+      color: '#1d2c42',
+      roughness: 0.96,
+      metalness: 0.02,
+    });
+    const sea = new THREE.Mesh(new THREE.CircleGeometry(190, 48), this.seaMat);
     sea.rotation.x = -Math.PI / 2;
     sea.position.y = -0.82;
     sea.receiveShadow = true;
@@ -495,6 +514,100 @@ export class PalaceEngine {
     return pts;
   }
 
+  private createFireflyPoints(count: number, material: THREE.ShaderMaterial): THREE.Points {
+    const pos = new Float32Array(count * 3);
+    const phases = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 56;
+      pos[i * 3 + 1] = 0.65 + Math.random() * 2.8;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 56;
+      phases[i] = Math.random() * Math.PI * 2;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+    const pts = new THREE.Points(g, material);
+    pts.frustumCulled = false;
+    return pts;
+  }
+
+  private applySeasonMaterialsImmediate(season: Season): void {
+    const sp = SEASON_PALETTES[season];
+    this.mats.snow.color.copy(sp.groundTint);
+    this.mats.snow.roughness = sp.groundRoughness;
+    this.mats.brickSnow.color.copy(sp.brickTint);
+    this.mats.brickSnow.roughness = sp.brickRoughness;
+    this.mats.snowRoof.visible = sp.showRoofSnow;
+    this.mats.icicle.visible = sp.showRoofSnow;
+    this.seaMat.color.copy(sp.seaColor);
+  }
+
+  /** 燃放柔和古風節慶煙火（泥金／胭脂／玉青流光，不刺眼） */
+  public launchFirework(onBurst?: () => void): void {
+    const colors = ['#f5c96b', '#ff8f82', '#7de0d0', '#ffe3a8', '#f2a6c2'];
+    const colorHex = colors[Math.floor(Math.random() * colors.length)];
+    const sp = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.tex.softGlowMap,
+        color: '#ffe5a3',
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    sp.scale.set(0.95, 0.95, 1);
+    const rx = (Math.random() - 0.5) * 26;
+    const rz = -10 + (Math.random() - 0.5) * 20;
+    sp.position.set(rx, 2.5, rz);
+    this.scene.add(sp);
+    const targetY = 17 + Math.random() * 8;
+    this.fireworkShells.push({
+      mesh: sp,
+      velY: 14 + Math.random() * 4,
+      targetY,
+      colorHex,
+    });
+    if (onBurst) {
+      const approxMs = Math.max(400, ((targetY - 2.5) / 15.5) * 1000);
+      window.setTimeout(onBurst, approxMs);
+    }
+  }
+
+  private burstFirework(origin: THREE.Vector3, colorHex: string): void {
+    const count = 28;
+    for (let i = 0; i < count; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const speed = 3.2 + Math.random() * 3.8;
+      const mat = new THREE.SpriteMaterial({
+        map: this.tex.softGlowMap,
+        color: i % 4 === 0 ? '#fff6dc' : colorHex,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const sp = new THREE.Sprite(mat);
+      sp.position.copy(origin);
+      this.scene.add(sp);
+      this.particles.push({
+        mesh: sp,
+        vel: new THREE.Vector3(
+          Math.sin(phi) * Math.cos(theta) * speed,
+          Math.cos(phi) * speed * 0.9 + 1.2,
+          Math.sin(phi) * Math.sin(theta) * speed
+        ),
+        life: 0,
+        maxLife: 1.7 + Math.random() * 0.9,
+        startScale: 0.82 + Math.random() * 0.35,
+        endScale: 0.05,
+        baseOpacity: 0.95,
+        gravity: 2.35,
+      });
+    }
+  }
+
   /** 放飛一盞真實 3D 發光心情孔明燈，從聽雪偏院緩緩升向夜空 */
   public launchSkyLantern(color: LanternColor = 'amber', origin?: THREE.Vector3): void {
     const palette: Record<LanternColor, { body: string; glow: string }> = {
@@ -563,13 +676,24 @@ export class PalaceEngine {
 
   public applyState(nextState: PalaceSaveState): void {
     this.currentState = nextState;
+    const seasonChanged = this.targetSeason !== nextState.settings.season;
+    this.targetSeason = nextState.settings.season;
     this.targetTimeOfDay = nextState.settings.timeOfDay;
     this.useBloom = nextState.settings.bloom;
 
-    if (this.targetSnow !== nextState.settings.snow) {
+    if (seasonChanged) {
+      this.mats.snowRoof.visible = SEASON_PALETTES[this.targetSeason].showRoofSnow;
+      this.mats.icicle.visible = SEASON_PALETTES[this.targetSeason].showRoofSnow;
+      this.applySnowUniforms(nextState.settings.snow);
+    }
+    if (this.targetSnow !== nextState.settings.snow || seasonChanged) {
       this.targetSnow = nextState.settings.snow;
       this.applySnowUniforms(this.targetSnow);
-      this.maid.setSnowIntensity(this.targetSnow);
+      // 冬天大雪或夏天細雨／驟雨時，小宮女都會優雅撐起朱紅油紙傘！
+      const needsUmbrella =
+        (this.targetSeason === 'winter' && this.targetSnow === 'heavy') ||
+        (this.targetSeason === 'summer' && this.targetSnow !== 'calm');
+      this.maid.setSnowIntensity(needsUmbrella ? 'heavy' : 'light');
     }
     if (this.quality !== nextState.settings.quality) {
       this.quality = nextState.settings.quality;
@@ -590,6 +714,9 @@ export class PalaceEngine {
     } else {
       this.controls.minDistance = 6.2;
       this.controls.maxDistance = 96;
+      if (mode === 'cruise') {
+        this.cruiseAngle = Math.atan2(this.camera.position.x, this.camera.position.z);
+      }
     }
   }
 
@@ -692,6 +819,7 @@ export class PalaceEngine {
 
     this.snowNearMat.uniforms.uPixelRatio.value = dpr;
     this.snowFarMat.uniforms.uPixelRatio.value = dpr;
+    this.fireflyMat.uniforms.uPixelRatio.value = dpr;
 
     if (this.keyLight.shadow.mapSize.width !== shadowSize) {
       this.keyLight.shadow.mapSize.set(shadowSize, shadowSize);
@@ -704,25 +832,34 @@ export class PalaceEngine {
   }
 
   private applySnowUniforms(snow: SnowIntensity): void {
+    const sp = SEASON_PALETTES[this.targetSeason];
+    const isRain = this.targetSeason === 'summer';
+    this.snowNearMat.uniforms.uMode.value = sp.particleMode;
+    this.snowFarMat.uniforms.uMode.value = sp.particleMode;
+    (this.snowNearMat.uniforms.uColor.value as THREE.Color).copy(sp.particleColor);
+    (this.snowNearMat.uniforms.uColorAlt.value as THREE.Color).copy(sp.particleColorAlt);
+    (this.snowFarMat.uniforms.uColor.value as THREE.Color).copy(sp.particleColor);
+    (this.snowFarMat.uniforms.uColorAlt.value as THREE.Color).copy(sp.particleColorAlt);
+
     if (snow === 'calm') {
       this.snowNearMat.uniforms.uOpacity.value = 0.0;
       this.snowFarMat.uniforms.uOpacity.value = 0.0;
     } else if (snow === 'light') {
-      this.snowNearMat.uniforms.uOpacity.value = 0.72;
-      this.snowNearMat.uniforms.uFallSpeed.value = 1.55;
-      this.snowNearMat.uniforms.uWind.value.set(0.62, 0.26);
+      this.snowNearMat.uniforms.uOpacity.value = isRain ? 0.56 : 0.72;
+      this.snowNearMat.uniforms.uFallSpeed.value = isRain ? 13.5 : 1.5;
+      this.snowNearMat.uniforms.uWind.value.set(isRain ? -3.8 : 0.75, isRain ? 1.2 : 0.3);
 
-      this.snowFarMat.uniforms.uOpacity.value = 0.46;
-      this.snowFarMat.uniforms.uFallSpeed.value = 1.25;
-      this.snowFarMat.uniforms.uWind.value.set(0.52, 0.22);
+      this.snowFarMat.uniforms.uOpacity.value = isRain ? 0.38 : 0.45;
+      this.snowFarMat.uniforms.uFallSpeed.value = isRain ? 11.5 : 1.2;
+      this.snowFarMat.uniforms.uWind.value.set(isRain ? -3.2 : 0.6, isRain ? 1.0 : 0.24);
     } else {
-      this.snowNearMat.uniforms.uOpacity.value = 0.88;
-      this.snowNearMat.uniforms.uFallSpeed.value = 2.95;
-      this.snowNearMat.uniforms.uWind.value.set(2.1, 0.85);
+      this.snowNearMat.uniforms.uOpacity.value = isRain ? 0.8 : 0.88;
+      this.snowNearMat.uniforms.uFallSpeed.value = isRain ? 19.0 : 2.8;
+      this.snowNearMat.uniforms.uWind.value.set(isRain ? -5.8 : 2.2, isRain ? 1.8 : 0.85);
 
-      this.snowFarMat.uniforms.uOpacity.value = 0.74;
-      this.snowFarMat.uniforms.uFallSpeed.value = 2.35;
-      this.snowFarMat.uniforms.uWind.value.set(1.85, 0.72);
+      this.snowFarMat.uniforms.uOpacity.value = isRain ? 0.62 : 0.72;
+      this.snowFarMat.uniforms.uFallSpeed.value = isRain ? 16.0 : 2.25;
+      this.snowFarMat.uniforms.uWind.value.set(isRain ? -4.8 : 1.9, isRain ? 1.5 : 0.72);
     }
   }
 
@@ -747,14 +884,15 @@ export class PalaceEngine {
       const isNewOrRemodel = !existing || existing.record.moduleId !== rec.moduleId;
       const isRotated = Boolean(existing && existing.record.rotation !== rec.rotation);
       const isNeighborChanged = Boolean(existing && existing.neighborSig !== neighbors.signature);
+      const isSeasonChanged = Boolean(existing && existing.builtSeason !== this.targetSeason);
 
-      if (isNewOrRemodel || isRotated || isNeighborChanged) {
+      if (isNewOrRemodel || isRotated || isNeighborChanged || isSeasonChanged) {
         if (existing) {
           this.tilesGroup.remove(existing.group);
           existing.dispose();
         }
         const shouldReveal = animateNew && isNewOrRemodel;
-        const inst = buildTileInstance(rec, neighbors, this.mats, this.tex, shouldReveal);
+        const inst = buildTileInstance(rec, neighbors, this.mats, this.tex, shouldReveal, this.targetSeason);
         this.tilesGroup.add(inst.group);
         this.builtTiles.set(key, inst);
         if (shouldReveal) {
@@ -916,6 +1054,7 @@ export class PalaceEngine {
     this.resizeBloomHalfRes(w, h);
     this.snowNearMat.uniforms.uPixelRatio.value = dpr;
     this.snowFarMat.uniforms.uPixelRatio.value = dpr;
+    this.fireflyMat.uniforms.uPixelRatio.value = dpr;
   };
 
   private updatePointerNdc(e: PointerEvent): void {
@@ -1049,6 +1188,13 @@ export class PalaceEngine {
         return;
       }
 
+      if (data.kind === 'opera') {
+        this.spawnRipple(tagged.point.clone().setY(tagged.point.y + 0.08), '#ffd37a', 3.4);
+        this.spawnSparkles(tagged.point.clone().add(new THREE.Vector3(0, 0.8, 0)), 14, '#ffbe62', 2.0);
+        this.callbacks.onOperaClick();
+        return;
+      }
+
       if (this.buildEditMode || e.shiftKey) {
         const tk = data.tileKey;
         if (tk) {
@@ -1163,10 +1309,28 @@ export class PalaceEngine {
     );
     this.maid.setMoodLanternScale(this.currentLanternScale);
 
-    (this.snowNearMat.uniforms.uColor.value as THREE.Color).lerp(mood.snowColor, lerpRate);
-    (this.snowFarMat.uniforms.uColor.value as THREE.Color).lerp(mood.snowColor, lerpRate);
+    const sp = SEASON_PALETTES[this.targetSeason];
+    this.mats.snow.color.lerp(sp.groundTint, lerpRate);
+    this.mats.snow.roughness = THREE.MathUtils.lerp(this.mats.snow.roughness, sp.groundRoughness, lerpRate);
+    this.mats.brickSnow.color.lerp(sp.brickTint, lerpRate);
+    this.mats.brickSnow.roughness = THREE.MathUtils.lerp(this.mats.brickSnow.roughness, sp.brickRoughness, lerpRate);
+    this.seaMat.color.lerp(sp.seaColor, lerpRate);
+
+    if (this.targetSeason === 'winter') {
+      (this.snowNearMat.uniforms.uColor.value as THREE.Color).lerp(mood.snowColor, lerpRate);
+      (this.snowFarMat.uniforms.uColor.value as THREE.Color).lerp(mood.snowColor, lerpRate);
+    }
     this.snowNearMat.uniforms.uTime.value = this.elapsed;
     this.snowFarMat.uniforms.uTime.value = this.elapsed;
+
+    // 夏夜螢火蟲微光
+    this.fireflyMat.uniforms.uTime.value = this.elapsed;
+    const wantFireflies = sp.hasFireflies && (this.targetTimeOfDay === 'night' || this.targetTimeOfDay === 'dusk');
+    this.fireflyMat.uniforms.uOpacity.value = THREE.MathUtils.lerp(
+      this.fireflyMat.uniforms.uOpacity.value as number,
+      wantFireflies ? 0.92 : 0.0,
+      lerpRate
+    );
 
     // 迷霧面紗
     for (const slot of this.mistSlots.values()) {
@@ -1187,8 +1351,11 @@ export class PalaceEngine {
     if (this.perimeter && this.perimeter.group.visible) {
       for (const wm of this.perimeter.waterMats) {
         wm.uniforms.uTime.value = this.elapsed;
-        wm.uniforms.uLanternGlow.value = this.currentLanternScale * 0.72;
+        wm.uniforms.uLanternGlow.value = this.currentLanternScale * 0.75;
+        (wm.uniforms.uDeepColor.value as THREE.Color).lerp(sp.waterDeep, lerpRate);
+        (wm.uniforms.uShallowColor.value as THREE.Color).lerp(sp.waterShallow, lerpRate);
         (wm.uniforms.uSkyTint.value as THREE.Color).lerp(mood.skyHorizon, lerpRate);
+        wm.uniforms.uIceAmount.value = THREE.MathUtils.lerp(wm.uniforms.uIceAmount.value as number, sp.iceAmount, lerpRate);
       }
       for (const lan of this.perimeter.lanterns) {
         lan.pivot.rotation.z = Math.sin(this.elapsed * 1.4 + lan.phase) * 0.05 * windPower;
@@ -1293,7 +1460,24 @@ export class PalaceEngine {
       for (const waterMat of inst.waterMats) {
         waterMat.uniforms.uTime.value = this.elapsed;
         waterMat.uniforms.uLanternGlow.value = inst.record.lightsOn ? this.currentLanternScale : 0.16;
+        (waterMat.uniforms.uDeepColor.value as THREE.Color).lerp(sp.waterDeep, lerpRate);
+        (waterMat.uniforms.uShallowColor.value as THREE.Color).lerp(sp.waterShallow, lerpRate);
         (waterMat.uniforms.uSkyTint.value as THREE.Color).lerp(mood.skyHorizon, lerpRate);
+        waterMat.uniforms.uIceAmount.value = THREE.MathUtils.lerp(waterMat.uniforms.uIceAmount.value as number, sp.iceAmount, lerpRate);
+      }
+
+      for (const wfm of inst.waterfallMats) {
+        wfm.uniforms.uTime.value = this.elapsed;
+      }
+
+      for (const ol of inst.orbitLanterns) {
+        const a = this.elapsed * ol.speed + ol.phase;
+        ol.obj.position.set(
+          Math.cos(a) * ol.radius,
+          ol.y + Math.sin(this.elapsed * 1.9 + ol.phase) * 0.02,
+          Math.sin(a) * ol.radius
+        );
+        ol.obj.rotation.y = -a;
       }
 
       for (const koi of inst.koiList) {
@@ -1395,13 +1579,35 @@ export class PalaceEngine {
       sl.group.scale.setScalar(0.85 + 0.15 * fade);
     }
 
-    // 跟隨視角
+    // 升空煙火彈更新
+    for (let i = this.fireworkShells.length - 1; i >= 0; i--) {
+      const fw = this.fireworkShells[i];
+      fw.mesh.position.y += fw.velY * dt;
+      fw.velY *= Math.pow(0.72, dt);
+      if (fw.mesh.position.y >= fw.targetY || fw.velY < 2.2) {
+        this.burstFirework(fw.mesh.position.clone(), fw.colorHex);
+        this.scene.remove(fw.mesh);
+        fw.mesh.material.dispose();
+        this.fireworkShells.splice(i, 1);
+      }
+    }
+
+    // 跟隨視角與電影巡遊鏡頭
     if (this.cameraMode === 'follow') {
       this.tempVec.copy(this.maid.group.position);
       this.tempVec.y += 0.95;
       this.tempDelta.copy(this.tempVec).sub(this.controls.target).multiplyScalar(Math.min(1, dt * 3.2));
       this.controls.target.add(this.tempDelta);
       this.camera.position.add(this.tempDelta);
+    } else if (this.cameraMode === 'cruise' && !this.isPointerDown) {
+      this.cruiseAngle += dt * 0.085;
+      const baseR = this.currentState.expandedGrid ? 48 : this.builtTiles.size >= 16 ? 38 : 22;
+      const r = baseR + Math.sin(this.elapsed * 0.14) * 7.5;
+      const camY = baseR * 0.56 + Math.cos(this.elapsed * 0.11) * 5.2;
+      this.tempVec.set(Math.sin(this.cruiseAngle) * r, Math.max(10, camY), Math.cos(this.cruiseAngle) * r);
+      this.camera.position.lerp(this.tempVec, Math.min(1, dt * 1.4));
+      this.tempDelta.set(Math.sin(this.elapsed * 0.09) * 3, 1.2, Math.cos(this.elapsed * 0.09) * 3);
+      this.controls.target.lerp(this.tempDelta, Math.min(1, dt * 1.4));
     }
 
     this.controls.update();
@@ -1429,6 +1635,7 @@ export class PalaceEngine {
         continue;
       }
       const k = p.life / p.maxLife;
+      if (p.gravity) p.vel.y -= p.gravity * dt;
       p.mesh.position.addScaledVector(p.vel, dt);
       if (p.spin && p.mesh instanceof THREE.Mesh) {
         p.mesh.rotation.x += p.spin * dt;
@@ -1496,6 +1703,10 @@ export class PalaceEngine {
     this.snowFarMat.dispose();
     this.snowNearPts.geometry.dispose();
     this.snowFarPts.geometry.dispose();
+    this.fireflyMat.dispose();
+    this.fireflyPts.geometry.dispose();
+    for (const fw of this.fireworkShells) this.scene.remove(fw.mesh);
+    this.fireworkShells.length = 0;
     this.mats.dispose();
     this.tex.dispose();
     this.controls.dispose();
